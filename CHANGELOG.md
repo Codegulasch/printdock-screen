@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+- **Bettschrauben einstellen:** geführter Ablauf unter Wartung. Der U1 misst die vier Ecken, das Display zeigt je Schraube live, wie viel noch fehlt und in welche Richtung zu drehen ist. Danach wird nachgemessen, bis alles passt, und auf Wunsch gleich das Bett vermessen. Fehlt die Druckplatte, bittet das Display darum.
+- **KI-Überwachung:** unter Einstellungen insgesamt und einzeln schaltbar (Spaghetti, Platte nicht leer, Kopf verklebt), jeweils mit Empfindlichkeit.
+- Hält die KI-Überwachung den Druck an, nennt der Pause-Dialog jetzt den Grund auf Deutsch.
+- „Beenden“ unter Wartung löst auch ein hängendes Einstellen der Bettschrauben.
+
 ## 0.6.1
 - **Fehler behoben:** Beim Kalibrieren konnte „Druckplatte abnehmen“ verloren gehen, wenn gerade ein anderer Hinweis offen war; danach blieben alle Kalibrier-Knöpfe gesperrt. Dialoge warten jetzt hintereinander.
 - Dialoge wecken das Display; solange die Kalibrierung auf die Druckplatte wartet, bleibt es an.

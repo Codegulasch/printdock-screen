@@ -312,7 +312,7 @@ static void confirm_ex(const char *title, const char *text, const char *ok, btn_
 
 static struct {
   lv_obj_t *root, *body, *foot, *title;
-  int kind; // 1 Anpassen, 2 Datei, 3 Verlauf, 4 PrintDock-Auftrag, 5 Spule wählen, 6 Vorbereiten, 7 Kamera, 8 Druck fertig, 9 Objekte
+  int kind; // 1 Anpassen, 2 Datei, 3 Verlauf, 4 PrintDock-Auftrag, 5 Spule wählen, 6 Vorbereiten, 7 Kamera, 8 Druck fertig, 9 Objekte, 10 Bettschrauben
   int idx;
 } OV;
 static void ov_close(lv_event_t *e) {
@@ -1923,9 +1923,9 @@ static void page_jobs(lv_obj_t *p) {
 
 // ---------------------------------------------------------------- Seite: Wartung (Kalibrieren und Wartung aus PrintDock)
 
-enum { TAG_MESH = 201, TAG_MESH_PLATE = 202, TAG_SHAPER = 203, TAG_PA = 205, TAG_XY1 = 211, TAG_XY2 = 212, TAG_XY_PLATE = 213 };
+enum { TAG_MESH = 201, TAG_MESH_PLATE = 202, TAG_SHAPER = 203, TAG_PA = 205, TAG_XY1 = 211, TAG_XY2 = 212, TAG_XY_PLATE = 213, TAG_SC1 = 221, TAG_SC2 = 222, TAG_SC3 = 223 };
 static struct {
-  lv_obj_t *state_lbl, *quit_btn, *cal_btn[4], *pd_box;
+  lv_obj_t *state_lbl, *quit_btn, *cal_btn[5], *pd_box;
   int running; // laufender Ablauf (TAG_…), 0 = keiner
   const char *wait; // worauf der Ablauf beim Menschen wartet (Druckplatte), NULL = nichts
   uint32_t seen_seq;
@@ -1938,6 +1938,7 @@ static const char *machine_text(const char *ms, const char *ac) {
   if (!strcmp(ms, "PRINTING")) return "druckt";
   if (!strcmp(ms, "BED_LEVELING")) return "Bett wird vermessen …";
   if (!strcmp(ms, "XYZ_OFFSET_CALIBRATE")) return strstr(ac, "CLEAN") ? "Düsen werden gereinigt …" : strstr(ac, "COOL") ? "Düse kühlt ab …" : "Düsenversatz wird kalibriert …";
+  if (!strcmp(ms, "SCREWS_TILT_ADJUST")) return "Bettschrauben werden eingestellt …";
   if (!strcmp(ms, "SHAPER_CALIBRATE")) return "Resonanz wird gemessen …";
   if (!strcmp(ms, "FLOW_CALIBRATION")) return "Fluss wird kalibriert …";
   if (!strcmp(ms, "AUTO_LOAD") || !strcmp(ms, "MANUAL_LOAD")) return "Filament wird geladen …";
@@ -2026,10 +2027,218 @@ static void xy_abort(void) {
   M.running = 0;
   toast("Kalibrierung abgebrochen");
 }
+#define SC_ABORT "/printer/auto_screws_tilt_adjust/abort_screws_adjust"
+static void quit_do(void) {
+  state_lock();
+  bool sc = !strcmp(g_state.main_state, "SCREWS_TILT_ADJUST");
+  state_unlock();
+  if (!sc) {
+    xy_abort();
+    return;
+  }
+  mr_post_now(SC_ABORT);
+  mr_gcode("AUTO_SCREWS_TILT_ADJUST_EXIT");
+  toast("Kalibrierung wird beendet …");
+}
 // Kalibrierung hängt noch im U1, ohne dass wir sie führen (z. B. nach einem Neustart der Oberfläche)
 static void quit_cb(lv_event_t *e) {
   (void)e;
-  confirm("Kalibrierung beenden?", "Der U1 steckt noch in der Düsenkalibrierung. Beenden schaltet die Heizungen aus und gibt den Drucker wieder frei. Die alten Werte bleiben.", "Beenden", B_RED, xy_abort);
+  confirm("Kalibrierung beenden?", "Der U1 steckt noch in einer Kalibrierung. Beenden gibt den Drucker wieder frei, die alten Werte bleiben.", "Beenden", B_RED, quit_do);
+}
+
+// ---------------------------------------------------------------- Bettschrauben einstellen (geführt)
+#define SC_NEXT "/printer/auto_screws_tilt_adjust/next_point_adjust"
+static const char *sc_names[4] = { "vorne links", "vorne rechts", "hinten rechts", "hinten links" };
+static struct {
+  lv_obj_t *corner[4], *val[4], *head, *big, *dir, *hint, *next;
+  int pending;           // fertiger Schritt (TAG_SC…), Ergebnis kommt mit der nächsten Abfrage
+  uint32_t since, next_tick, fail_seen;
+  bool abort;
+} SC;
+static bool sc_running(void) { return M.running >= TAG_SC1 && M.running <= TAG_SC3; }
+static void sc_num(float v, char *out, int n) { // deutsches Komma
+  snprintf(out, n, "%.2f", v);
+  char *p = strchr(out, '.');
+  if (p) *p = ',';
+}
+static void sc_end(void) { // Ablauf im U1 beenden
+  mr_gcode("AUTO_SCREWS_TILT_ADJUST_EXIT");
+  M.running = 0;
+  M.wait = NULL;
+  SC.pending = 0;
+  if (OV.root && OV.kind == 10) ov_close(NULL);
+}
+static void sc_abort_do(void) {
+  if (!sc_running()) return;
+  SC.abort = true;
+  if (M.wait) { // steht zwischen zwei Schritten
+    sc_end();
+    toast("Einstellen abgebrochen");
+    return;
+  }
+  mr_post_now(SC_ABORT);
+  toast("Wird abgebrochen …");
+}
+static void sc_abort_cb(lv_event_t *e) {
+  (void)e;
+  confirm("Einstellen abbrechen?", "Der U1 hört nach der laufenden Messung auf. Was du schon gedreht hast, bleibt so.", "Abbrechen", B_RED, sc_abort_do);
+}
+static void sc_next_cb(lv_event_t *e) {
+  (void)e;
+  SC.next_tick = lv_tick_get();
+  enable(SC.next, false);
+  mr_post_now(SC_NEXT);
+}
+static void sc_show(const state_t *st) {
+  if (!(OV.root && OV.kind == 10)) return;
+  const char *p = st->screws.step;
+  bool wait = !strcmp(p, "adjust_wait_manual") && st->screws.has_need && M.running == TAG_SC3;
+  int cur = st->screws.point - 1;
+  bool have = M.running == TAG_SC3 && st->screws.has_target; // vorher stünden hier Werte vom letzten Mal
+  char b[160], v[16];
+  for (int i = 0; i < 4; i++) {
+    float d = st->screws.base[i] - st->screws.target;
+    bool ok = have && st->screws.has_base[i] && fabsf(d) <= st->screws.tol;
+    if (have && st->screws.has_base[i]) {
+      sc_num(d, v, sizeof v);
+      snprintf(b, sizeof b, "%s%s", d > 0 ? "+" : "", v);
+    } else snprintf(b, sizeof b, "–");
+    lv_label_set_text(SC.val[i], b);
+    lv_obj_set_style_text_color(SC.val[i], C(ok ? C_LAUCH : C_TINTE), 0);
+    bool act = cur == i && (wait || !strcmp(p, "adjust_probe_refpoint"));
+    lv_obj_set_style_border_color(SC.corner[i], C(act ? C_LAUCH : C_LINIE), 0);
+    lv_obj_set_style_border_width(SC.corner[i], act ? 3 : 1, 0);
+  }
+  if (wait && cur >= 0 && cur < 4) {
+    float n = st->screws.need;
+    bool ok = fabsf(n) <= st->screws.tol;
+    snprintf(b, sizeof b, "Schraube %s", sc_names[cur]);
+    lv_label_set_text(SC.head, b);
+    if (ok) {
+      lv_label_set_text(SC.big, "passt");
+      lv_label_set_text(SC.dir, "Weiter zur nächsten Schraube");
+    } else {
+      sc_num(fabsf(n), v, sizeof v);
+      snprintf(b, sizeof b, "%s mm", v);
+      lv_label_set_text(SC.big, b);
+      lv_label_set_text(SC.dir, n > 0 ? "Ecke zu tief: im Uhrzeigersinn drehen" : "Ecke zu hoch: gegen den Uhrzeigersinn drehen");
+    }
+    lv_obj_set_style_text_color(SC.big, C(ok ? C_LAUCH : C_SCHINKEN), 0);
+    lv_label_set_text(SC.hint, "Langsam drehen, der U1 misst laufend nach. Wird die Zahl größer, andersherum drehen.");
+  } else {
+    const char *h = "Bett wird gemessen …", *t = "Alle vier Ecken werden angetastet.";
+    if (M.wait) h = "Druckplatte fehlt", t = "Platte auflegen, dann geht es weiter.";
+    else if (M.running == TAG_SC1) h = "Referenzfahrt …", t = "Der U1 fährt die Achsen an.";
+    else if (!strcmp(p, "adjust_plate_detecting")) h = "Druckplatte wird geprüft …", t = "";
+    else if (!strcmp(p, "adjust_verify")) h = "Wird nachgemessen …", t = "Passt eine Ecke noch nicht, kommt eine weitere Runde.";
+    lv_label_set_text(SC.head, h);
+    lv_label_set_text(SC.big, "");
+    lv_label_set_text(SC.dir, t);
+    lv_label_set_text(SC.hint, "Nicht drehen und nicht ins Bett fassen, solange gemessen wird.");
+  }
+  btn_text(SC.next, cur == 0 && wait ? "Fertig, nachmessen" : "Nächste Schraube"); // vorne links ist die letzte
+  enable(SC.next, wait && !SC.abort && (!SC.next_tick || lv_tick_elaps(SC.next_tick) > 2500));
+}
+static void screws_open(void) {
+  lv_obj_t *b = ov_open(10, "Bettschrauben einstellen", true);
+  memset(SC.corner, 0, sizeof SC.corner);
+  lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
+  lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_style_pad_column(b, 14, 0);
+  lv_obj_t *map = box(b); // Draufsicht: unten ist vorne
+  lv_obj_set_size(map, 176, 176);
+  static const lv_align_t al[4] = { LV_ALIGN_BOTTOM_LEFT, LV_ALIGN_BOTTOM_RIGHT, LV_ALIGN_TOP_RIGHT, LV_ALIGN_TOP_LEFT };
+  for (int i = 0; i < 4; i++) {
+    lv_obj_t *c = card(map);
+    lv_obj_set_size(c, 84, 78);
+    lv_obj_align(c, al[i], 0, 0);
+    lv_obj_set_style_pad_all(c, 2, 0);
+    lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(c, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(c, 4, 0);
+    label(c, sc_names[i], &kz_mono_10, C_GED);
+    SC.val[i] = label(c, "–", &kz_text_14b, C_TINTE);
+    SC.corner[i] = c;
+  }
+  lv_obj_t *t = col(b, 6);
+  lv_obj_set_flex_grow(t, 1);
+  lv_obj_set_height(t, LV_SIZE_CONTENT);
+  SC.head = label(t, "", &kz_disp_16, C_TINTE);
+  SC.big = label(t, "", &kz_disp_30, C_SCHINKEN);
+  SC.dir = label(t, "", &kz_text_12b, C_TINTE);
+  SC.hint = label(t, "", &kz_text_12, C_GED);
+  lv_obj_t *w[4] = { SC.head, SC.big, SC.dir, SC.hint };
+  for (int i = 0; i < 4; i++) {
+    lv_obj_set_width(w[i], lv_pct(100));
+    lv_label_set_long_mode(w[i], LV_LABEL_LONG_WRAP);
+  }
+  lv_obj_set_flex_grow(button(OV.foot, "Abbrechen", B_NORMAL, sc_abort_cb, NULL), 1);
+  SC.next = button(OV.foot, "Nächste Schraube", B_GO, sc_next_cb, NULL);
+  lv_obj_set_flex_grow(SC.next, 1);
+  state_t st;
+  state_lock();
+  memcpy(&st, &g_state, sizeof st);
+  state_unlock();
+  sc_show(&st);
+}
+static void sc_measure(void) {
+  M.wait = NULL;
+  M.running = TAG_SC2;
+  mr_gcode_tag(TAG_SC2, "AUTO_SCREWS_TILT_ADJUST_DETECT_PLATE\nAUTO_SCREWS_TILT_ADJUST_PROBE_REFERENCE_POINTS");
+}
+static void do_screws(void) {
+  memset(&SC, 0, sizeof SC);
+  state_lock();
+  SC.fail_seen = g_state.now_fail;
+  state_unlock();
+  M.running = TAG_SC1;
+  mr_gcode_tag(TAG_SC1, "AUTO_SCREWS_TILT_ADJUST_ENTRY\nAUTO_SCREWS_TILT_ADJUST_HOMING");
+  screws_open();
+}
+// Ein Schritt ist fertig. Abgebrochen/passt schon steht nur im Status, deshalb kurz auf die nächste Abfrage warten
+static void sc_done(const state_t *st) {
+  if (st->done_ok) {
+    SC.pending = st->done_tag;
+    SC.since = lv_tick_get();
+    return;
+  }
+  if (st->done_tag == TAG_SC2 && !SC.abort && strstr(st->done_msg, "plate")) {
+    M.wait = "wartet: Druckplatte auflegen";
+    confirm_ex("Druckplatte auflegen", "Zum Einstellen muss die Druckplatte drauf sein, der U1 erkennt aber keine. Platte sauber und leer auflegen, dann „Weiter“.", "Weiter", B_GO, sc_measure, "Abbrechen", sc_abort_do);
+    return;
+  }
+  char t[240];
+  snprintf(t, sizeof t, "Fehlgeschlagen: %s", st->done_msg[0] ? st->done_msg : "unbekannter Fehler");
+  sc_end();
+  notice("Bettschrauben", t);
+}
+static void sc_tick(const state_t *st) {
+  if (!sc_running()) return;
+  if (st->now_fail != SC.fail_seen) {
+    SC.fail_seen = st->now_fail;
+    SC.abort = false;
+    toast("Der U1 hat das nicht angenommen, bitte nochmal tippen");
+  }
+  if (SC.pending && lv_tick_elaps(SC.since) > 2500) {
+    int tag = SC.pending;
+    SC.pending = 0;
+    if (SC.abort || !strcmp(st->screws.step, "adjust_aborted")) {
+      sc_end();
+      toast("Einstellen abgebrochen");
+    } else if (tag == TAG_SC1) sc_measure();
+    else if (!strcmp(st->screws.step, "adjust_complete")) {
+      sc_end();
+      confirm_ex("Bett ist gerade", tag == TAG_SC2 ? "Alle vier Ecken passen schon, du musst nichts drehen. Bett gleich vermessen?" : "Alle vier Ecken passen. Jetzt am besten das Bett neu vermessen, die alte Höhenkarte stimmt nicht mehr.", "Bett vermessen", B_GO, do_mesh,
+                 "Fertig", NULL);
+    } else if (tag == TAG_SC2) {
+      M.running = TAG_SC3;
+      mr_gcode_tag(TAG_SC3, "AUTO_SCREWS_TILT_ADJUST_MANUAL_TUNING");
+    } else {
+      sc_end();
+      notice("Bettschrauben", "Der U1 hat das Einstellen beendet, ohne ein Ergebnis zu melden. Bitte nochmal starten.");
+    }
+  }
+  sc_show(st);
 }
 
 static void cal_cb(lv_event_t *e) {
@@ -2038,11 +2247,17 @@ static void cal_cb(lv_event_t *e) {
     toast("Der Drucker ist gerade nicht bereit");
     return;
   }
+  if (k == 4 && sc_running()) {
+    screws_open();
+    return;
+  }
   if (M.running) {
     toast("Es läuft schon eine Kalibrierung");
     return;
   }
-  if (k == 0)
+  if (k == 4)
+    confirm("Bettschrauben einstellen?", "Druckplatte auflegen, sie muss sauber und leer sein, die Düse ohne Filamentreste. Der U1 misst die vier Ecken und führt dich dann von Schraube zu Schraube. Der Kopf bewegt sich dabei.", "Starten", B_GO, do_screws);
+  else if (k == 0)
     confirm("Bett vermessen?", "Druckplatte auflegen, sie muss sauber und leer sein. Das Bett heizt auf 55 °C, wartet zwei Minuten und wird dann abgetastet. Dauer etwa 10 Minuten.", "Starten", B_GO, do_mesh);
   else if (k == 1)
     confirm("Düsenversatz kalibrieren?", "Zuerst werden alle geladenen Düsen geheizt und gereinigt (Druckplatte bleibt drauf). Danach bittet der Drucker, die Platte abzunehmen, und vermisst die vier Düsen. Dauer etwa 15–20 Minuten.", "Starten", B_GO, do_xy1);
@@ -2068,6 +2283,9 @@ static void cal_check(const state_t *st) {
         notice("Düsenversatz", t);
       }
       return;
+    case TAG_SC1:
+    case TAG_SC2:
+    case TAG_SC3: sc_done(st); return;
     case TAG_XY_PLATE:
       if (st->done_ok) do_xy2();
       else if (strstr(st->done_msg, "plate")) {
@@ -2203,10 +2421,12 @@ static void page_maint(lv_obj_t *p) {
   lv_obj_set_size(M.quit_btn, 84, 28);
   show(M.quit_btn, false);
   overline(c, "// kalibrieren");
-  static const char *titles[4] = { "Bett vermessen", "Düsenversatz (XY)", "Resonanz (Input Shaping)", "Pressure Advance (Fluss)" };
-  static const char *texts[4] = { "Höhenkarte der Druckplatte · ca. 10 min", "Vier Düsen zueinander ausrichten · ca. 20 min", "Schwingungen messen und ausgleichen · ca. 5 min",
-                                  "Druckausgleich je geladener Düse · ca. 4 min/Düse" };
-  for (int i = 0; i < 4; i++) {
+  static const char *titles[5] = { "Bett vermessen", "Düsenversatz (XY)", "Resonanz (Input Shaping)", "Pressure Advance (Fluss)", "Bettschrauben einstellen" };
+  static const char *texts[5] = { "Höhenkarte der Druckplatte · ca. 10 min", "Vier Düsen zueinander ausrichten · ca. 20 min", "Schwingungen messen und ausgleichen · ca. 5 min",
+                                  "Druckausgleich je geladener Düse · ca. 4 min/Düse", "Geführt, Ecke für Ecke · vor dem Vermessen" };
+  static const int order[5] = { 4, 0, 1, 2, 3 }; // erst Schrauben, dann vermessen
+  for (int n = 0; n < 5; n++) {
+    int i = order[n];
     lv_obj_t *k = card(c);
     lv_obj_set_size(k, lv_pct(100), 52);
     lv_obj_set_style_pad_hor(k, 10, 0);
@@ -2229,8 +2449,9 @@ static void page_maint(lv_obj_t *p) {
 static void update_maint(const state_t *st) {
   lv_label_set_text(M.state_lbl, machine_text(st->main_state, st->action_code));
   bool ok = st->klippy == KLIPPY_READY && st->job != JOB_PRINTING && st->job != JOB_PAUSED && !M.running;
-  for (int i = 0; i < 4; i++) enable(M.cal_btn[i], ok);
-  show(M.quit_btn, !M.running && !strcmp(st->main_state, "XYZ_OFFSET_CALIBRATE"));
+  for (int i = 0; i < 5; i++) enable(M.cal_btn[i], ok || (i == 4 && sc_running()));
+  btn_text(M.cal_btn[4], sc_running() ? "Ansehen" : "Starten");
+  show(M.quit_btn, !M.running && (!strcmp(st->main_state, "XYZ_OFFSET_CALIBRATE") || !strcmp(st->main_state, "SCREWS_TILT_ADJUST")));
 }
 
 // ---------------------------------------------------------------- Seite: Steuerung
@@ -2352,8 +2573,32 @@ static void update_control(const state_t *st) {
 static struct {
   lv_obj_t *mr_val, *slider, *sleep_btn, *mode_btn, *night_btn, *pd_val, *info_val[4], *sys_btn[2], *upd_row, *upd_val;
   lv_obj_t *pref_sw[5], *sen_btn;
-  uint32_t pref_touched;
+  lv_obj_t *ai_box, *ai_sw[4], *ai_sen[3]; // Schalter 0 = gesamt, 1–3 wie state.ai
+  uint32_t pref_touched, ai_touched;
 } E;
+
+// KI-Überwachung per Kamera (DEFECT_DETECTION_CONFIG)
+static const char *ai_names[4] = { "Kamera überwacht den Druck", "Spaghetti", "Platte nicht leer", "Kopf verklebt" };
+static const char *ai_keys[3] = { "NOODLE", "CLEAN_BED", "WRAPHEAD" };
+static const char *ai_sen_text(const char *s) { return !strcmp(s, "high") ? "empfindlich" : !strcmp(s, "medium") ? "mittel" : "vorsichtig"; }
+static void ai_cb(lv_event_t *e) {
+  int k = (int)(intptr_t)lv_event_get_user_data(e);
+  int v = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED) ? 1 : 0;
+  E.ai_touched = lv_tick_get();
+  if (k == 0) mr_gcode("DEFECT_DETECTION_CONFIG MAIN_ENABLE=%d", v);
+  else mr_gcode("DEFECT_DETECTION_CONFIG %s_ENABLE=%d", ai_keys[k - 1], v);
+}
+static void ai_sen_cb(lv_event_t *e) {
+  int k = (int)(intptr_t)lv_event_get_user_data(e);
+  state_lock();
+  // Spaghetti und Platte kennen im U1 nur zwei Stufen
+  const char *c = g_state.ai.sen[k], *next = !strcmp(c, "high") ? "low" : k == 2 && !strcmp(c, "low") ? "medium" : "high";
+  snprintf(g_state.ai.sen[k], sizeof g_state.ai.sen[k], "%s", next);
+  state_unlock();
+  mr_gcode("DEFECT_DETECTION_CONFIG %s_SENSITIVITY=%s", ai_keys[k], next);
+  btn_text(E.ai_sen[k], ai_sen_text(next));
+  E.ai_touched = lv_tick_get();
+}
 
 // Druck-Einstellungen des U1 (SET_PRINT_PREFERENCES), wie in der Snapmaker-Oberfläche
 enum { PF_REPLENISH, PF_ANYCOLOR, PF_ENTANGLE, PF_LEDOFF, PF_UNLOAD, PF_N };
@@ -2580,6 +2825,24 @@ static void page_settings(lv_obj_t *p) {
       lv_obj_set_height(E.sen_btn, 34);
     }
   }
+  E.ai_box = col(c, 6);
+  lv_obj_set_size(E.ai_box, lv_pct(100), LV_SIZE_CONTENT);
+  overline(E.ai_box, "// ki-überwachung");
+  for (int i = 0; i < 4; i++) {
+    r = set_row(E.ai_box, ai_names[i]);
+    lv_obj_set_height(r, 40);
+    lv_obj_set_flex_grow(lv_obj_get_child(r, 0), 1);
+    lv_obj_set_style_pad_column(r, 10, 0);
+    if (i) {
+      E.ai_sen[i - 1] = button(r, "", B_NORMAL, ai_sen_cb, (void *)(intptr_t)(i - 1));
+      lv_obj_set_size(E.ai_sen[i - 1], 96, 28);
+    }
+    E.ai_sw[i] = lv_switch_create(r);
+    lv_obj_set_size(E.ai_sw[i], 46, 24);
+    lv_obj_set_style_bg_color(E.ai_sw[i], C(C_LINIE), 0);
+    lv_obj_set_style_bg_color(E.ai_sw[i], C(C_LAUCH), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_add_event_cb(E.ai_sw[i], ai_cb, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)i);
+  }
   overline(c, "// oberfläche");
   lv_obj_t *br = row(c, 8);
   stock_btn = button(br, "Snapmaker-Oberfläche", B_NORMAL, stock_cb, NULL);
@@ -2631,6 +2894,18 @@ static void update_settings(const state_t *st) {
   }
   if (st->pref_replenish) lv_obj_remove_state(E.pref_sw[PF_ANYCOLOR], LV_STATE_DISABLED);
   enable(E.sen_btn, st->pref_entangle);
+  show(E.ai_box, st->ai.present);
+  bool fresh = lv_tick_elaps(E.ai_touched) > 3000 || !E.ai_touched;
+  for (int i = 0; i < 4 && fresh; i++) {
+    if (i ? st->ai.on[i - 1] : st->ai.main) lv_obj_add_state(E.ai_sw[i], LV_STATE_CHECKED);
+    else lv_obj_remove_state(E.ai_sw[i], LV_STATE_CHECKED);
+    if (i) btn_text(E.ai_sen[i - 1], ai_sen_text(st->ai.sen[i - 1]));
+  }
+  bool ai_main = lv_obj_has_state(E.ai_sw[0], LV_STATE_CHECKED);
+  for (int i = 0; i < 3; i++) {
+    enable(E.ai_sw[i + 1], ai_main);
+    enable(E.ai_sen[i], ai_main && lv_obj_has_state(E.ai_sw[i + 1], LV_STATE_CHECKED));
+  }
   if (SI) {
     lv_label_set_text(E.info_val[0], SI->host[0] ? SI->host : "–");
     char v[48];
@@ -3163,7 +3438,14 @@ static void pause_check(const state_t *st) {
     return;
   }
   int t = st->active_tool;
-  if (t >= 0 && t < PDS_TOOLS && st->runout[t])
+  if (st->pexc_id == 532) { // KI-Überwachung: meldet der U1 nur in print_stats, nicht als offene Störung
+    static const char *const why[] = { [1] = "Die Kamera sieht noch etwas auf der Druckplatte. Platte räumen, dann fortsetzen.",
+                                       [2] = "Die Kamera hat Spaghetti erkannt. Druck ansehen: misslungenes Teil unter „Anpassen“ überspringen, stoppen oder bei Fehlalarm fortsetzen.",
+                                       [4] = "Die Kamera erkennt Filamentreste an der Düse. Düse säubern (Vorsicht, heiß), dann fortsetzen.",
+                                       [5] = "Die Kamera erkennt, dass Filament am Druckkopf klebt. Kopf prüfen und säubern (Vorsicht, heiß), dann fortsetzen." };
+    int k = st->pexc_code;
+    snprintf(pause_reason, sizeof pause_reason, "%s", k > 0 && k < 6 && why[k] ? why[k] : "Die KI-Überwachung hat den Druck angehalten. Druck prüfen, dann fortsetzen.");
+  } else if (t >= 0 && t < PDS_TOOLS && st->runout[t])
     snprintf(pause_reason, sizeof pause_reason, "Am Kopf T%d kommt kein Filament mehr an – leer oder gerissen. Filament prüfen, neu einlegen und dann fortsetzen.", t);
   else if (got && strstr(con, "tangled"))
     snprintf(pause_reason, sizeof pause_reason, "Das Filament hat sich verheddert oder hängt fest. Spule und Zuführung prüfen, dann fortsetzen.");
@@ -3331,6 +3613,7 @@ void ui_update(bool force) {
   print_end_check(&st);
   pause_check(&st);
   cal_check(&st);
+  sc_tick(&st);
   if (OV.root && OV.kind == 1) tu_show(&st);
   ob_show(&st);
   if (OV.root && OV.kind == 9 && st.job != JOB_PRINTING && st.job != JOB_PAUSED) ov_close(NULL);
@@ -3500,7 +3783,7 @@ void ui_sleep_tick(void) {
     backlight_set(g_cfg.backlight, g_cfg.brightness);
     last_bl_write = lv_tick_get();
   }
-  if (M.wait) return; // wartet auf den Menschen: Display anlassen
+  if (M.wait || sc_running()) return; // wartet auf den Menschen: Display anlassen
   uint32_t idle = lv_display_get_inactive_time(NULL);
   if (night_now() && idle > 60000u) return rest_enter(3);
   if (g_cfg.sleep_min <= 0 || idle < (uint32_t)g_cfg.sleep_min * 60000u) return;
@@ -3631,6 +3914,47 @@ void ui_debug_open(int what) {
   } else if (what == 16) { // Update bereit
     if (SP) snprintf(SP->update_ver, sizeof SP->update_ver, "0.6.1");
     update_tick();
+  } else if (what == 19 || what == 20) { // Bettschrauben: drehen / passt
+    state_lock();
+    snprintf(g_state.screws.step, sizeof g_state.screws.step, "adjust_wait_manual");
+    static const float bz[4] = { 0.31f, 0.12f, 0.19f, 0.16f };
+    for (int i = 0; i < 4; i++) g_state.screws.base[i] = bz[i], g_state.screws.has_base[i] = true;
+    g_state.screws.target = 0.2f;
+    g_state.screws.has_target = g_state.screws.has_need = true;
+    g_state.screws.tol = 0.025f;
+    g_state.screws.point = what == 19 ? 2 : 3;
+    g_state.screws.need = what == 19 ? 0.08f : 0.01f;
+    state_unlock();
+    memset(&SC, 0, sizeof SC);
+    M.running = TAG_SC3;
+    screws_open();
+  } else if (what == 30) {
+    do_screws();
+  } else if (what == 21) { // KI-Überwachung in den Einstellungen
+    state_lock();
+    g_state.ai.present = g_state.ai.main = g_state.ai.on[0] = g_state.ai.on[1] = true;
+    g_state.ai.on[2] = false;
+    snprintf(g_state.ai.sen[0], 8, "high");
+    snprintf(g_state.ai.sen[1], 8, "low");
+    snprintf(g_state.ai.sen[2], 8, "medium");
+    g_state.revision++;
+    state_unlock();
+    ui_update(true);
+    lv_obj_update_layout(E.ai_box);
+    lv_obj_scroll_to_y(lv_obj_get_parent(E.ai_box), lv_obj_get_y(E.ai_box) + lv_obj_get_scroll_y(lv_obj_get_parent(E.ai_box)) - 8, LV_ANIM_OFF);
+  } else if (what == 22) { // Pause durch KI
+    ui_debug_open(8);
+    dlg_close(NULL);
+    state_lock();
+    g_state.pexc_id = 532, g_state.pexc_code = 2;
+    g_state.revision++;
+    state_unlock();
+    PZ.phase = 1;
+    PZ.since = lv_tick_get() - 5000;
+    ui_update(true);
+    state_lock();
+    g_state.pexc_id = 0;
+    state_unlock();
   } else if (what == 17 || what == 18) { // Kalibrierung: Druckplatte abnehmen / auflegen, während schon ein Hinweis offen ist
     notice("Hinweis", "Ein anderer Dialog ist gerade offen.");
     rest_enter(3);
@@ -3656,4 +3980,24 @@ void ui_debug_open(int what) {
     ui_wake();
     if (SP) SP->update_ver[0] = 0;
   }
+}
+
+// Ablauf-Test: tut, was ein Mensch am Display täte, und protokolliert die Anzeige
+int ui_flow_step(bool abort_second) {
+  static char last[300];
+  char t[300] = "";
+  bool ov = OV.root && OV.kind == 10;
+  if (dlg) snprintf(t, sizeof t, "DIALOG %s", lv_label_get_text(lv_obj_get_child(lv_obj_get_child(dlg, 0), 0)));
+  else if (ov) snprintf(t, sizeof t, "ANZEIGE %s | %s", lv_label_get_text(SC.head), lv_label_get_text(SC.dir));
+  if (strcmp(t, last)) printf("%s\n", t);
+  snprintf(last, sizeof last, "%s", t);
+  if (dlg) {
+    bool end = !sc_running();
+    if (!end) dlg_ok(NULL);
+    return end ? 4 : 1;
+  }
+  if (!sc_running()) return 4;
+  if (ov && !lv_obj_has_state(SC.next, LV_STATE_DISABLED) && !strcmp(lv_label_get_text(SC.big), "passt")) sc_next_cb(NULL);
+  if (abort_second && ov && strstr(lv_label_get_text(SC.head), "hinten rechts") && !SC.abort) sc_abort_do();
+  return 2;
 }

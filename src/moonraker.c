@@ -73,6 +73,29 @@ void mr_post(const char *path) {
   q_push(it);
 }
 
+static void *post_now_main(void *arg) {
+  char url[512], *path = arg;
+  snprintf(url, sizeof url, "%s%s", g_base, path);
+  http_res_t r = http_request("POST", url, NULL, NULL, 8000);
+  // Klipper antwortet hier auch bei Fehlern mit 200 und {"state": "error"}
+  if (r.status != 200 || (r.body && strstr(r.body, "\"error\""))) {
+    pds_log("moonraker: %s -> %d %.200s", path, r.status, r.body ? r.body : "");
+    state_lock();
+    g_state.now_fail++;
+    g_state.revision++;
+    state_unlock();
+  }
+  http_free(&r);
+  free(path);
+  return NULL;
+}
+void mr_post_now(const char *path) {
+  char *p = strdup(path);
+  pthread_t t;
+  if (pthread_create(&t, NULL, post_now_main, p)) free(p);
+  else pthread_detach(t);
+}
+
 void mr_delete(const char *path) {
   char *it = malloc(strlen(path) + 3);
   sprintf(it, "D:%s", path);
@@ -305,7 +328,7 @@ static const char *QUERY =
   "/printer/objects/query?webhooks&exclude_object&print_stats&virtual_sdcard&display_status&toolhead&fan"
   "&extruder&extruder1&extruder2&extruder3&heater_bed&print_task_config&filament_detect&led%20cavity_led"
   "&gcode_move&machine_state_manager&filament_feed%20left&filament_feed%20right&exception_manager"
-  "&filament_motion_sensor%20e0_filament&filament_motion_sensor%20e1_filament&filament_motion_sensor%20e2_filament&filament_motion_sensor%20e3_filament";
+  "&auto_screws_tilt_adjust&defect_detection&filament_motion_sensor%20e0_filament&filament_motion_sensor%20e1_filament&filament_motion_sensor%20e2_filament&filament_motion_sensor%20e3_filament";
 
 static void poll_once(void) {
   char url[1024];
@@ -468,6 +491,37 @@ static void poll_once(void) {
   g_state.extrude_factor = (float)num(gm, "extrude_factor", 1);
   cJSON *ho = obj(gm, "homing_origin");
   g_state.z_offset = cJSON_IsArray(ho) && cJSON_GetArraySize(ho) >= 3 ? (float)cJSON_GetArrayItem(ho, 2)->valuedouble : 0;
+  {
+    cJSON *a = obj(st, "auto_screws_tilt_adjust"), *v;
+    const char *sp = str(a, "probe_step");
+    snprintf(g_state.screws.step, sizeof g_state.screws.step, "%s", sp ? sp : "");
+    g_state.screws.point = (int)num(a, "current_point", 0);
+    for (int i = 0; i < 4; i++) {
+      char k[16];
+      snprintf(k, sizeof k, "base_point%d", i + 1);
+      v = obj(a, k);
+      g_state.screws.has_base[i] = cJSON_IsNumber(v);
+      g_state.screws.base[i] = (float)num(a, k, 0);
+    }
+    g_state.screws.has_target = cJSON_IsNumber(obj(a, "target_z"));
+    g_state.screws.target = (float)num(a, "target_z", 0);
+    g_state.screws.has_need = cJSON_IsNumber(obj(a, "need_adjusted_z"));
+    g_state.screws.need = (float)num(a, "need_adjusted_z", 0);
+    g_state.screws.tol = (float)num(a, "adjust_tolerance", 0.025);
+    g_state.screws.limit = (float)num(a, "screw_adjust_threshold", 0.05);
+    cJSON *d = obj(st, "defect_detection");
+    static const char *const ak[3] = { "noodle", "clean_bed", "wraphead" };
+    g_state.ai.present = obj(d, "main_enable") != NULL;
+    g_state.ai.main = cJSON_IsTrue(obj(d, "main_enable"));
+    for (int i = 0; i < 3; i++) {
+      const char *se = str(obj(d, ak[i]), "sensitivity");
+      g_state.ai.on[i] = cJSON_IsTrue(obj(obj(d, ak[i]), "enable"));
+      snprintf(g_state.ai.sen[i], sizeof g_state.ai.sen[i], "%s", se ? se : "low");
+    }
+    cJSON *pe = obj(ps, "exception");
+    g_state.pexc_id = (int)num(pe, "id", 0);
+    g_state.pexc_code = (int)num(pe, "code", 0);
+  }
   cJSON *ms = obj(st, "machine_state_manager");
   const char *mst = str(ms, "main_state"), *mac = str(ms, "action_code");
   snprintf(g_state.main_state, sizeof g_state.main_state, "%s", mst ? mst : "");

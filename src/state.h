@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define PDS_VERSION "0.6.1"
+#define PDS_VERSION "0.7.0"
 #define PDS_TOOLS 4
 
 typedef enum { KLIPPY_UNKNOWN, KLIPPY_READY, KLIPPY_STARTUP, KLIPPY_SHUTDOWN, KLIPPY_ERROR, KLIPPY_OFFLINE } klippy_t;
@@ -103,6 +103,20 @@ typedef struct {
     bool has_box, excluded;
   } obj[24];
   char cur_obj[48];  // Bewegungssensor meldet: Filament steht (leer, gebrochen, hängt)
+  // Bettschrauben einstellen (auto_screws_tilt_adjust). Reihenfolge: vorne links, vorne rechts, hinten rechts, hinten links
+  struct {
+    char step[32];         // adjust_…
+    int point;             // aktuelle Schraube 1–4
+    float base[4], target, need, tol, limit; // mm; need > 0: Ecke liegt zu tief
+    bool has_base[4], has_target, has_need;
+  } screws;
+  // KI-Überwachung per Kamera (defect_detection)
+  struct {
+    bool present, main, on[3]; // 0 Spaghetti, 1 Platte nicht leer, 2 Kopf verklebt
+    char sen[3][8];            // low, medium, high
+  } ai;
+  int pexc_id, pexc_code;  // Grund der letzten Pause laut print_stats (0 = keiner)
+  uint32_t now_fail;       // steigt, wenn ein Sofort-Befehl (mr_post_now) scheitert
   int light;               // -1 unbekannt, 0 aus, 1 an
 
   // Ergebnis des letzten markierten Befehls (mr_gcode_tag): für mehrstufige Abläufe wie das Kalibrieren

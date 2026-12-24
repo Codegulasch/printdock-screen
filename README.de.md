@@ -4,7 +4,7 @@
 
 Eigene Bedienoberfläche für das Touch-Display des **Snapmaker U1** – ein **Codegulasch**-Projekt im Design von **Kunststoffzeugs**. Sie ersetzt die Snapmaker-Oberfläche (oder HelixScreen) auf dem Drucker und bekommt später ihre Aufträge, Spulen und Wartungen aus [PrintDock](https://github.com/Codegulasch/printdock).
 
-> **Version 0.6.1** – alles Wichtige der Snapmaker-Oberfläche läuft direkt über den Drucker (Moonraker), auch ohne PrintDock. Mit PrintDock gekoppelt kommen Aufträge, Spulen und Wartung dazu.
+> **Version 0.7.0** – alles Wichtige der Snapmaker-Oberfläche läuft direkt über den Drucker (Moonraker), auch ohne PrintDock. Mit PrintDock gekoppelt kommen Aufträge, Spulen und Wartung dazu.
 
 | Druck | Dateien | PrintDock-Aufträge |
 |---|---|---|
@@ -28,6 +28,8 @@ Eigene Bedienoberfläche für das Touch-Display des **Snapmaker U1** – ein **C
 - **Teil überspringen:** misslungenes Teil im laufenden Druck antippen und weglassen.
 - **Ruhe und Nacht:** dunkler, Fortschritt groß oder aus; nachts aus; erste Berührung weckt nur.
 - **Update über PrintDock:** Paket in PrintDock hochladen, am Display installieren – kein SSH mehr nötig.
+- **Bettschrauben einstellen:** geführt von Ecke zu Ecke, mit Live-Wert und Drehrichtung.
+- **KI-Überwachung:** Spaghetti, volle Platte und verklebten Kopf einzeln ein- und ausschalten, mit Empfindlichkeit.
 - **Pause mit Grund:** Pausiert der Drucker von selbst (Filament leer/gerissen, verheddert), sagt ein Dialog warum – mit „Fortsetzen“.
 - **Kamera:** Knopf „Kamera“ auf der Druck-Seite zeigt das laufend erneuerte Kamerabild.
 - **Statusleiste:** Kamera, WLAN (Farbe nach Signal), Drucker. Antippen zeigt WLAN-Name, Signal, IP-Adresse, Kamera und PrintDock.

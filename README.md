@@ -4,7 +4,7 @@
 
 A custom touchscreen UI for the **Snapmaker U1** – a **Codegulasch** project in the **Kunststoffzeugs** design. It replaces the Snapmaker UI (or HelixScreen) on the printer and will later get its jobs, spools and maintenance from [PrintDock](https://github.com/Codegulasch/printdock).
 
-> **Version 0.6.1** – the essentials of the Snapmaker UI work straight from the printer (Moonraker), even without PrintDock. Paired with PrintDock you also get jobs, spools and maintenance. The UI is in German for now.
+> **Version 0.7.0** – the essentials of the Snapmaker UI work straight from the printer (Moonraker), even without PrintDock. Paired with PrintDock you also get jobs, spools and maintenance. The UI is in German for now.
 
 | Print | Files | PrintDock jobs |
 |---|---|---|
@@ -27,6 +27,8 @@ Details:
 - **Skip a part:** tap a failed part of the running print to exclude it.
 - **Rest and night:** dim, big progress screensaver or off; off at night; the first touch only wakes.
 - **Update via PrintDock:** upload the package to PrintDock, install it on the display – no SSH needed.
+- **Bed screws:** guided corner by corner, with live value and turning direction.
+- **AI monitoring:** switch spaghetti, dirty bed and clogged head detection individually, with sensitivity.
 - **Pause with a reason:** if the printer pauses on its own (filament empty/broken, tangled), a dialog says why, with "Resume".
 - **Camera:** a "Kamera" button on the print page shows the live-refreshed camera picture.
 - **Colour matching** at print start uses CIEDE2000; **Pressure Advance** calibration per nozzle in Maintenance.

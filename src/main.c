@@ -242,6 +242,27 @@ static void sim_data(void) {
   data_sim_inject(f, h, p, inf);
 }
 
+// Ablauf-Test auf dem Entwicklungsrechner: Bettschrauben gegen tests/fake_screws.py
+// (PDS_FLOW=http://… ; PDS_ABORT=1 bricht bei der zweiten Schraube ab)
+static int run_flow(const char *url) {
+  lv_display_t *d = display_sim_create(480, 320);
+  (void)d;
+  ui_create();
+  mr_start(url, "");
+  for (int i = 0; i < 40; i++) pump(50), ui_update(false);
+  ui_show(PAGE_MAINT);
+  ui_debug_open(30);
+  for (int i = 0, last = 0; i < 1600 && last != 4; i++) { // bis 80 s
+    pump(50);
+    ui_update(false);
+    ui_sleep_tick();
+    if (i % 10 == 0) last = ui_flow_step(getenv("PDS_ABORT") != NULL);
+  }
+  for (int i = 0; i < 40; i++) pump(50), ui_update(false);
+  mr_stop();
+  return 0;
+}
+
 static int run_sim(const char *dir) {
   lv_display_t *d = display_sim_create(480, 320);
   ui_splash();
@@ -288,6 +309,8 @@ static int run_sim(const char *dir) {
     { PAGE_START, 13, "64-teil-ueberspringen", 0 }, { PAGE_START, 14, "65-druck-fertig", 1 }, { PAGE_START, 15, "66-bildschirmschoner", 0 },
     { PAGE_SETTINGS, 16, "67-update", 1 },
     { PAGE_MAINT, 17, "68-platte-abnehmen", 1 }, { PAGE_MAINT, 18, "69-platte-auflegen", 1 },
+    { PAGE_MAINT, 19, "70-bettschrauben", 1 }, { PAGE_MAINT, 20, "71-bettschraube-passt", 1 }, { PAGE_SETTINGS, 21, "72-ki-ueberwachung", 1 },
+    { PAGE_START, 22, "73-pause-ki", 0 },
   };
   for (unsigned i = 0; i < sizeof shots / sizeof *shots; i++) {
     sim_state(shots[i].variant);
@@ -378,6 +401,7 @@ int main(int argc, char **argv) {
   lv_init();
   lv_tick_set_cb(tick_ms);
 
+  if (sim_dir && getenv("PDS_FLOW")) return run_flow(getenv("PDS_FLOW"));
   if (sim_dir) return run_sim(sim_dir);
   if (touchtest) return touch_test(g_cfg.touch_device);
 
