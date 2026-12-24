@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+- **Teil überspringen, Korrektur für den U1:** Nach dem Überspringen konnte der Kopf bei der nächsten Pause oder beim nächsten Kopfwechsel an eine falsche Stelle fahren (Abbruch mit „Move out of range“ oder Düse über dem Bett). Das ist ein Fehler in der U1-Firmware bis einschließlich 2.2.0. Der Installer bringt eine korrigierte Klipper-Datei mit, die beim Start über das Original gelegt wird; die Firmware selbst bleibt unverändert. Bei unbekannter Firmware passiert nichts, dann warnt das Display vor dem Überspringen. Stand unter Einstellungen, abschaltbar mit `printdock-screen.sh korrektur-aus`. Korrektur von Alan de Bortolo ([U1 Fix Pack](https://github.com/DesignMaster-Solutions/u1-fixpack), GPL-3.0).
+- **Pause einplanen:** unter „Anpassen“ eine Schicht wählen, vor der der Druck anhält, etwa für Magnete, Muttern oder einen Farbwechsel. Braucht Schichtangaben vom Slicer.
+
 ## 0.7.0
 - **Bettschrauben einstellen:** geführter Ablauf unter Wartung. Der U1 misst die vier Ecken, das Display zeigt je Schraube live, wie viel noch fehlt und in welche Richtung zu drehen ist. Danach wird nachgemessen, bis alles passt, und auf Wunsch gleich das Bett vermessen. Fehlt die Druckplatte, bittet das Display darum.
 - **KI-Überwachung:** unter Einstellungen insgesamt und einzeln schaltbar (Spaghetti, Platte nicht leer, Kopf verklebt), jeweils mit Empfindlichkeit.

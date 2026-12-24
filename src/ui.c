@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include "config.h"
 #include "data.h"
 #include "display.h"
@@ -312,7 +313,7 @@ static void confirm_ex(const char *title, const char *text, const char *ok, btn_
 
 static struct {
   lv_obj_t *root, *body, *foot, *title;
-  int kind; // 1 Anpassen, 2 Datei, 3 Verlauf, 4 PrintDock-Auftrag, 5 Spule wählen, 6 Vorbereiten, 7 Kamera, 8 Druck fertig, 9 Objekte, 10 Bettschrauben
+  int kind; // 1 Anpassen, 2 Datei, 3 Verlauf, 4 PrintDock-Auftrag, 5 Spule wählen, 6 Vorbereiten, 7 Kamera, 8 Druck fertig, 9 Objekte, 10 Bettschrauben, 11 Pause planen
   int idx;
 } OV;
 static void ov_close(lv_event_t *e) {
@@ -608,6 +609,20 @@ static struct {
   int n;
   char pending[48];
 } OB;
+// Klipper-Korrektur für das Überspringen (klipper-fix): 1 aktiv, 0 erst nach Neustart, -1 nicht möglich/aus
+static int skip_fix(void) {
+  char l[512];
+  int r = -1;
+  FILE *f = fopen("/proc/mounts", "r");
+  while (f && fgets(l, sizeof l, f))
+    if (strstr(l, "/klippy/extras/exclude_object.py ")) r = 1;
+  if (f) fclose(f);
+  if (r == 1) return 1;
+  f = fopen("/userdata/printdock-screen/klipper-fix/status", "r");
+  if (f) fclose(f); // Haken lief schon und hat sich dagegen entschieden
+  else if (!access("/userdata/printdock-screen/klipper-fix/exclude_object.py", R_OK)) r = 0;
+  return r;
+}
 static void ob_do(void) {
   if (!OB.pending[0]) return;
   if (strchr(OB.pending, ' ')) mr_gcode("EXCLUDE_OBJECT NAME=\"%s\"", OB.pending);
@@ -640,8 +655,10 @@ static void ob_pick(lv_event_t *e) {
   }
   snprintf(OB.pending, sizeof OB.pending, "%s", name);
   ob_short(name, nice, sizeof nice);
-  char t[200];
-  snprintf(t, sizeof t, "„%s“ wird ab jetzt nicht mehr gedruckt. Das lässt sich nicht rückgängig machen; die anderen Teile laufen weiter.", nice);
+  char t[300];
+  if (skip_fix() == 1) snprintf(t, sizeof t, "„%s“ wird ab jetzt nicht mehr gedruckt. Das lässt sich nicht rückgängig machen; die anderen Teile laufen weiter.", nice);
+  else
+    snprintf(t, sizeof t, "„%s“ wird nicht mehr gedruckt, das ist endgültig. Achtung: Die Korrektur für den U1 ist nicht aktiv. Bei mehrfarbigen Drucken lieber nicht überspringen, und danach nicht pausieren.", nice);
   confirm("Teil überspringen?", t, "Überspringen", B_RED, ob_do);
 }
 static void ob_show(const state_t *st) {
@@ -720,11 +737,91 @@ static void objects_open(lv_event_t *e) {
   ob_show(&st);
 }
 
+// ---------------------------------------------------------------- Pause vor einer bestimmten Schicht (SET_PAUSE_AT_LAYER der U1-Firmware)
+static struct {
+  lv_obj_t *num, *info, *del;
+  int layer;
+} PL;
+static void pl_show(void) {
+  state_lock();
+  int cur = g_state.layer, tot = g_state.layer_total, set = g_state.pause_layer;
+  state_unlock();
+  // frühestens übernächste Schicht: die nächste kann schon im Puffer stehen
+  if (PL.layer > tot) PL.layer = tot;
+  if (PL.layer < cur + 2) PL.layer = cur + 2;
+  char b[120];
+  snprintf(b, sizeof b, "%d", PL.layer);
+  lv_label_set_text(PL.num, b);
+  if (set) snprintf(b, sizeof b, "Gerade läuft Schicht %d von %d. Eingeplant ist eine Pause vor Schicht %d.", cur, tot, set);
+  else snprintf(b, sizeof b, "Gerade läuft Schicht %d von %d.", cur, tot);
+  lv_label_set_text(PL.info, b);
+  enable(PL.del, set != 0);
+}
+static void pl_step(lv_event_t *e) {
+  PL.layer += (int)(intptr_t)lv_event_get_user_data(e);
+  pl_show();
+}
+static void pl_set(lv_event_t *e) {
+  (void)e;
+  state_lock();
+  bool ok = PL.layer > g_state.layer + 1 && PL.layer <= g_state.layer_total;
+  state_unlock();
+  if (!ok) {
+    toast("Der Druck ist schon fast an dieser Schicht");
+    pl_show();
+    return;
+  }
+  mr_gcode("SET_PAUSE_AT_LAYER ENABLE=1 LAYER=%d", PL.layer);
+  char t[64];
+  snprintf(t, sizeof t, "Pause vor Schicht %d eingeplant", PL.layer);
+  toast(t);
+  ov_close(NULL);
+}
+static void pl_clear_cb(lv_event_t *e) {
+  (void)e;
+  mr_gcode("SET_PAUSE_AT_LAYER ENABLE=0 LAYER=0");
+  toast("Geplante Pause gelöscht");
+  ov_close(NULL);
+}
+static void pl_open(lv_event_t *e) {
+  (void)e;
+  lv_obj_t *b = ov_open(11, "Pause einplanen", true);
+  state_lock();
+  PL.layer = g_state.pause_layer ? g_state.pause_layer : g_state.layer + 10;
+  state_unlock();
+  lv_obj_t *t = label(b, "Der Druck hält vor dieser Schicht an, zum Beispiel um Magnete oder Muttern einzulegen.", &kz_text_12, C_GED);
+  lv_obj_set_width(t, lv_pct(100));
+  lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
+  lv_obj_t *r = row(b, 8);
+  lv_obj_set_style_pad_ver(r, 14, 0);
+  static const struct { const char *t; int d; } st[4] = { { "-10", -10 }, { "-1", -1 }, { "+1", 1 }, { "+10", 10 } };
+  for (int i = 0; i < 4; i++) {
+    if (i == 2) {
+      lv_obj_t *n = card(r);
+      lv_obj_set_size(n, 130, 56);
+      PL.num = label(n, "", &kz_disp_30, C_TINTE);
+      lv_obj_center(PL.num);
+    }
+    lv_obj_t *k = button(r, st[i].t, B_NORMAL, pl_step, (void *)(intptr_t)st[i].d);
+    lv_obj_set_flex_grow(k, 1);
+    lv_obj_set_height(k, 56);
+    lv_obj_add_event_cb(k, pl_step, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(intptr_t)st[i].d);
+  }
+  PL.info = label(b, "", &kz_text_12, C_TINTE);
+  lv_obj_set_width(PL.info, lv_pct(100));
+  lv_label_set_long_mode(PL.info, LV_LABEL_LONG_WRAP);
+  PL.del = button(OV.foot, "Pause löschen", B_NORMAL, pl_clear_cb, NULL);
+  lv_obj_set_flex_grow(PL.del, 1);
+  lv_obj_set_flex_grow(button(OV.foot, "Einplanen", B_GO, pl_set, NULL), 1);
+  pl_show();
+}
+
 static void tune_open(lv_event_t *e) {
   (void)e;
   lv_obj_t *b = ov_open(1, "Druck anpassen", false);
   memset(&TU, 0, sizeof TU);
   state_lock();
+  int cur_l = g_state.layer, tot_l = g_state.layer_total, set_l = g_state.pause_layer;
   int nobj = g_state.nobj, nleft = 0;
   for (int k = 0; k < g_state.nobj; k++) nleft += !g_state.obj[k].excluded;
   state_unlock();
@@ -733,6 +830,13 @@ static void tune_open(lv_event_t *e) {
     snprintf(t, sizeof t, "Teil überspringen  ·  %d von %d Teilen aktiv", nleft, nobj);
     lv_obj_t *ob = button(b, t, B_NORMAL, objects_open, NULL);
     lv_obj_set_size(ob, lv_pct(100), 40);
+  }
+  if (tot_l > cur_l + 1) {
+    char t[64];
+    if (set_l) snprintf(t, sizeof t, "Pause vor Schicht %d ändern", set_l);
+    else snprintf(t, sizeof t, "Pause einplanen");
+    lv_obj_t *pb = button(b, t, B_NORMAL, pl_open, NULL);
+    lv_obj_set_size(pb, lv_pct(100), 40);
   }
   for (int i = 0; i < TU_N; i++) {
     lv_obj_t *c = card(b);
@@ -984,7 +1088,7 @@ static void update_start(const state_t *st) {
       snprintf(eta, sizeof eta, "noch %s · fertig %s", d, fin);
     } else snprintf(eta, sizeof eta, "Restzeit wird berechnet …");
     lv_label_set_text(S.eta, eta);
-    if (st->layer_total > 0) snprintf(buf, sizeof buf, "Schicht %d / %d", st->layer, st->layer_total);
+    if (st->layer_total > 0) snprintf(buf, sizeof buf, st->pause_layer ? "Schicht %d / %d · Pause vor %d" : "Schicht %d / %d", st->layer, st->layer_total, st->pause_layer);
     else buf[0] = 0;
     lv_label_set_text(S.layer, buf);
     update_temps(0, st);
@@ -2573,6 +2677,7 @@ static void update_control(const state_t *st) {
 static struct {
   lv_obj_t *mr_val, *slider, *sleep_btn, *mode_btn, *night_btn, *pd_val, *info_val[4], *sys_btn[2], *upd_row, *upd_val;
   lv_obj_t *pref_sw[5], *sen_btn;
+  lv_obj_t *fix_val;
   lv_obj_t *ai_box, *ai_sw[4], *ai_sen[3]; // Schalter 0 = gesamt, 1–3 wie state.ai
   uint32_t pref_touched, ai_touched;
 } E;
@@ -2810,6 +2915,11 @@ static void page_settings(lv_obj_t *p) {
     r = set_row(c, info_names[i]);
     E.info_val[i] = label(r, "…", &kz_mono_10, C_GED);
   }
+  r = set_row(c, "Korrektur „Teil überspringen“");
+  E.fix_val = label(r, "", &kz_mono_10, C_GED);
+  int fx = skip_fix();
+  lv_label_set_text(E.fix_val, fx == 1 ? "aktiv" : fx == 0 ? "nach Drucker-Neustart" : "nicht aktiv");
+  lv_obj_set_style_text_color(E.fix_val, C(fx == 1 ? C_LAUCH : C_GED), 0);
   overline(c, "// druck-einstellungen");
   for (int i = 0; i < PF_N; i++) {
     r = set_row(c, pref_names[i]);
@@ -3414,6 +3524,8 @@ static void pz_resume(void) {
 }
 static void pause_check(const state_t *st) {
   static job_t prev = JOB_IDLE;
+  static int planned; // zuletzt gesehene geplante Pause; der U1 löscht sie, sobald sie ausgelöst hat
+  if (st->job == JOB_PRINTING && (st->pause_layer || st->layer + 1 < planned || st->layer > planned)) planned = st->pause_layer;
   if (st->job != JOB_PAUSED) {
     PZ.phase = 0;
     pause_reason[0] = 0;
@@ -3438,7 +3550,10 @@ static void pause_check(const state_t *st) {
     return;
   }
   int t = st->active_tool;
-  if (st->pexc_id == 532) { // KI-Überwachung: meldet der U1 nur in print_stats, nicht als offene Störung
+  if (planned && st->layer >= planned - 1 && st->layer <= planned && st->pexc_id == 0 && !(t >= 0 && t < PDS_TOOLS && st->runout[t])) {
+    snprintf(pause_reason, sizeof pause_reason, "Geplante Pause vor Schicht %d. Teile einlegen oder Filament wechseln, dann fortsetzen. Achte darauf, dass nichts übersteht.", planned);
+    planned = 0;
+  } else if (st->pexc_id == 532) { // KI-Überwachung: meldet der U1 nur in print_stats, nicht als offene Störung
     static const char *const why[] = { [1] = "Die Kamera sieht noch etwas auf der Druckplatte. Platte räumen, dann fortsetzen.",
                                        [2] = "Die Kamera hat Spaghetti erkannt. Druck ansehen: misslungenes Teil unter „Anpassen“ überspringen, stoppen oder bei Fehlalarm fortsetzen.",
                                        [4] = "Die Kamera erkennt Filamentreste an der Düse. Düse säubern (Vorsicht, heiß), dann fortsetzen.",
@@ -3616,6 +3731,10 @@ void ui_update(bool force) {
   sc_tick(&st);
   if (OV.root && OV.kind == 1) tu_show(&st);
   ob_show(&st);
+  if (OV.root && OV.kind == 11) {
+    if (st.job == JOB_PRINTING || st.job == JOB_PAUSED) pl_show();
+    else ov_close(NULL);
+  }
   if (OV.root && OV.kind == 9 && st.job != JOB_PRINTING && st.job != JOB_PAUSED) ov_close(NULL);
   if (OV.root && OV.kind == 6) prep_refresh();
   u1_messages(&st);
@@ -3928,6 +4047,32 @@ void ui_debug_open(int what) {
     memset(&SC, 0, sizeof SC);
     M.running = TAG_SC3;
     screws_open();
+  } else if (what == 23) { // Pause einplanen
+    state_lock();
+    g_state.job = JOB_PRINTING;
+    g_state.pause_layer = 60;
+    state_unlock();
+    pl_open(NULL);
+    state_lock();
+    g_state.pause_layer = 0;
+    state_unlock();
+  } else if (what == 24) { // geplante Pause ist erreicht
+    state_lock();
+    g_state.job = JOB_PRINTING;
+    g_state.nexc = 0;
+    g_state.pause_layer = g_state.layer + 1;
+    g_state.revision++;
+    memcpy(g_state.runout, (bool[PDS_TOOLS]){ 0 }, sizeof g_state.runout);
+    state_unlock();
+    user_pause_tick = 0;
+    ui_update(true);
+    state_lock();
+    g_state.job = JOB_PAUSED;
+    g_state.pause_layer = 0;
+    state_unlock();
+    ui_update(true);
+    PZ.since = lv_tick_get() - 5000;
+    ui_update(true);
   } else if (what == 30) {
     do_screws();
   } else if (what == 21) { // KI-Überwachung in den Einstellungen

@@ -52,6 +52,18 @@ done
 chmod 755 "$DIR/printdock-screen.sh" "$DIR/uninstall.sh"
 cp "$DIR/40-printdock-screen.sh" "$HOOK"
 chmod 644 "$HOOK"
+# Korrektur für „Teil überspringen“: wird beim nächsten Start von Klipper über das Original gelegt (siehe klipper-fix/README.md)
+if [ -d /etc/hooks/klipper.d ] && [ -f "$SRC/klipper-fix/exclude_object.py" ]; then
+  mkdir -p "$DIR/klipper-fix"
+  for f in README.md LICENSE-GPL-3.0; do cp "$SRC/klipper-fix/$f" "$DIR/klipper-fix/$f"; done
+  # umbenennen statt überschreiben: eine gerade eingehängte Datei bleibt unberührt
+  cp "$SRC/klipper-fix/exclude_object.py" "$DIR/klipper-fix/exclude_object.py.neu"
+  chmod 644 "$DIR/klipper-fix/exclude_object.py.neu"
+  mv -f "$DIR/klipper-fix/exclude_object.py.neu" "$DIR/klipper-fix/exclude_object.py"
+  cp "$SRC/40-printdock-klipper.sh" /etc/hooks/klipper.d/40-printdock-klipper.sh
+  chmod 644 /etc/hooks/klipper.d/40-printdock-klipper.sh
+  say "Korrektur für „Teil überspringen“ liegt bereit (aktiv nach dem Neustart)"
+fi
 rm -f "$DIR/deaktiviert" "$DIR/snapmaker-einmal"
 
 # Änderungen unter /etc bleiben nur mit dieser Datei über einen Neustart erhalten

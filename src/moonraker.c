@@ -328,7 +328,7 @@ static const char *QUERY =
   "/printer/objects/query?webhooks&exclude_object&print_stats&virtual_sdcard&display_status&toolhead&fan"
   "&extruder&extruder1&extruder2&extruder3&heater_bed&print_task_config&filament_detect&led%20cavity_led"
   "&gcode_move&machine_state_manager&filament_feed%20left&filament_feed%20right&exception_manager"
-  "&auto_screws_tilt_adjust&defect_detection&filament_motion_sensor%20e0_filament&filament_motion_sensor%20e1_filament&filament_motion_sensor%20e2_filament&filament_motion_sensor%20e3_filament";
+  "&gcode_macro%20SET_PRINT_STATS_INFO&auto_screws_tilt_adjust&defect_detection&filament_motion_sensor%20e0_filament&filament_motion_sensor%20e1_filament&filament_motion_sensor%20e2_filament&filament_motion_sensor%20e3_filament";
 
 static void poll_once(void) {
   char url[1024];
@@ -398,6 +398,8 @@ static void poll_once(void) {
   g_state.total_duration = meta_total;
   cJSON *info = obj(ps, "info");
   g_state.layer = (int)num(info, "current_layer", 0);
+  cJSON *pal = obj(obj(st, "gcode_macro SET_PRINT_STATS_INFO"), "pause_at_layer");
+  g_state.pause_layer = cJSON_IsTrue(obj(pal, "enable")) ? (int)num(pal, "layer", 0) : 0;
   g_state.layer_total = (int)num(info, "total_layer", 0);
   static const char *ext_names[PDS_TOOLS] = { "extruder", "extruder1", "extruder2", "extruder3" };
   for (int i = 0; i < PDS_TOOLS; i++) {

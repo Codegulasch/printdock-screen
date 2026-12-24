@@ -52,6 +52,8 @@ shots: build/sim/printdock-screen
 dist: build/u1/printdock-screen
 	@rm -rf build/pkg && mkdir -p build/pkg/printdock-screen
 	cp build/u1/printdock-screen install/40-printdock-screen.sh install/printdock-screen.sh install/uninstall.sh build/pkg/printdock-screen/
+	cp install/40-printdock-klipper.sh build/pkg/printdock-screen/
+	cp -r install/klipper-fix build/pkg/printdock-screen/
 	cp install/install.sh build/install.sh
 	cp install/install.sh build/pkg/printdock-screen/
 	cp README.md LICENSE build/pkg/printdock-screen/

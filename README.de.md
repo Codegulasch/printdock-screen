@@ -4,7 +4,7 @@
 
 Eigene Bedienoberfläche für das Touch-Display des **Snapmaker U1** – ein **Codegulasch**-Projekt im Design von **Kunststoffzeugs**. Sie ersetzt die Snapmaker-Oberfläche (oder HelixScreen) auf dem Drucker und bekommt später ihre Aufträge, Spulen und Wartungen aus [PrintDock](https://github.com/Codegulasch/printdock).
 
-> **Version 0.7.0** – alles Wichtige der Snapmaker-Oberfläche läuft direkt über den Drucker (Moonraker), auch ohne PrintDock. Mit PrintDock gekoppelt kommen Aufträge, Spulen und Wartung dazu.
+> **Version 0.8.0** – alles Wichtige der Snapmaker-Oberfläche läuft direkt über den Drucker (Moonraker), auch ohne PrintDock. Mit PrintDock gekoppelt kommen Aufträge, Spulen und Wartung dazu.
 
 | Druck | Dateien | PrintDock-Aufträge |
 |---|---|---|
@@ -25,7 +25,8 @@ Eigene Bedienoberfläche für das Touch-Display des **Snapmaker U1** – ein **C
 - **Steuerung:** Achsen bewegen, Referenzfahrt, Vorheizen, Bauteillüfter, Licht, Motoren aus.
 - **Wartung → Kalibrieren:** Bett vermessen, Düsenversatz (XY, mit Aufforderung zum Abnehmen der Druckplatte), Resonanz (Input Shaping) und Pressure Advance je Düse – mit den Abläufen der U1-Firmware.
 - **Druck fertig:** Karte mit Bild, Zeit und Verbrauch; „Platte ist frei“ und „Nächsten starten“ direkt an PrintDock.
-- **Teil überspringen:** misslungenes Teil im laufenden Druck antippen und weglassen.
+- **Teil überspringen:** misslungenes Teil im laufenden Druck antippen und weglassen. Eine mitgelieferte Korrektur behebt dabei einen Fehler der U1-Firmware 1.4.0 bis 2.2.0.
+- **Pause einplanen:** Druck vor einer gewählten Schicht anhalten, z. B. um Magnete einzulegen.
 - **Ruhe und Nacht:** dunkler, Fortschritt groß oder aus; nachts aus; erste Berührung weckt nur.
 - **Update über PrintDock:** Paket in PrintDock hochladen, am Display installieren – kein SSH mehr nötig.
 - **Bettschrauben einstellen:** geführt von Ecke zu Ecke, mit Live-Wert und Drehrichtung.
@@ -105,6 +106,6 @@ Aufbau: C mit [LVGL 9](https://lvgl.io), eigener DRM-Treiber ohne libdrm (`src/d
 
 ## Lizenz
 
-MIT – siehe [LICENSE](LICENSE). Logo und Zeichen von Kunststoffzeugs sind davon ausgenommen.
+MIT – siehe [LICENSE](LICENSE). Ausnahme: `install/klipper-fix/exclude_object.py` stammt aus Klipper (GPL-3.0) mit Korrekturen aus [U1 Fix Pack](https://github.com/DesignMaster-Solutions/u1-fixpack) von Alan de Bortolo. Logo und Zeichen von Kunststoffzeugs sind davon ausgenommen.
 
 EIN CODEGULASCH-PROJEKT

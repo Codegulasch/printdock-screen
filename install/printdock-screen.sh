@@ -4,6 +4,7 @@
 #   printdock-screen.sh neustart    PrintDock Screen neu starten (lmd startet es sofort wieder)
 #   printdock-screen.sh snapmaker   Drucker neu starten und einmal die Snapmaker-Oberfläche zeigen
 #   printdock-screen.sh aus | an    dauerhaft aus- bzw. wieder einschalten (wirkt nach einem Neustart)
+#   printdock-screen.sh korrektur-aus | korrektur-an   Klipper-Korrektur für „Teil überspringen“ (wirkt nach einem Neustart)
 #   printdock-screen.sh log         die letzten Zeilen des Protokolls
 DIR=/userdata/printdock-screen
 LOG="$DIR/logs/screen.log"
@@ -20,6 +21,7 @@ case "$1" in
     else
       echo "PrintDock Screen ist nicht aktiv (Snapmaker-Oberfläche oder HelixScreen)"
     fi
+    echo "Korrektur für „Teil überspringen“: $(cat "$DIR/klipper-fix/status" 2>/dev/null || echo "nach dem nächsten Neustart")"
     [ -f "$DIR/deaktiviert" ] && echo "dauerhaft ausgeschaltet ($DIR/deaktiviert)"
     ;;
   neustart)
@@ -43,11 +45,19 @@ case "$1" in
     log "Eingeschaltet"
     echo "Eingeschaltet – nach einem Neustart (reboot) ist PrintDock Screen da."
     ;;
+  korrektur-aus)
+    touch "$DIR/korrektur-aus"
+    echo "Klipper-Korrektur aus – wirkt nach einem Neustart (reboot)."
+    ;;
+  korrektur-an)
+    rm -f "$DIR/korrektur-aus"
+    echo "Klipper-Korrektur an – wirkt nach einem Neustart (reboot)."
+    ;;
   log)
     tail -n "${2:-40}" "$LOG"
     ;;
   *)
-    echo "Aufruf: $0 {status|neustart|snapmaker|aus|an|log}"
+    echo "Aufruf: $0 {status|neustart|snapmaker|aus|an|korrektur-aus|korrektur-an|log}"
     exit 1
     ;;
 esac

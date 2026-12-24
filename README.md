@@ -4,7 +4,7 @@
 
 A custom touchscreen UI for the **Snapmaker U1** – a **Codegulasch** project in the **Kunststoffzeugs** design. It replaces the Snapmaker UI (or HelixScreen) on the printer and will later get its jobs, spools and maintenance from [PrintDock](https://github.com/Codegulasch/printdock).
 
-> **Version 0.7.0** – the essentials of the Snapmaker UI work straight from the printer (Moonraker), even without PrintDock. Paired with PrintDock you also get jobs, spools and maintenance. The UI is in German for now.
+> **Version 0.8.0** – the essentials of the Snapmaker UI work straight from the printer (Moonraker), even without PrintDock. Paired with PrintDock you also get jobs, spools and maintenance. The UI is in German for now.
 
 | Print | Files | PrintDock jobs |
 |---|---|---|
@@ -24,7 +24,8 @@ Details:
 - **Filament:** slots T0–T3 with material, colour, vendor and – if the RFID tag provides it – remaining weight. **Set filament** (material, vendor, variant, colour – like the Snapmaker UI, stored in the printer), switch tools. Locked for official Snapmaker-tagged spools and while printing.
 - **Controls:** jog axes (0.1 / 1 / 10 / 50 mm), home, preheat, part fan, motors off. Locked while printing.
 - **Print finished:** card with picture, time and filament used; "plate is clear" and "start next" go straight to PrintDock.
-- **Skip a part:** tap a failed part of the running print to exclude it.
+- **Skip a part:** tap a failed part of the running print to exclude it. Ships a fix for a bug in U1 firmware 1.4.0 to 2.2.0.
+- **Plan a pause:** stop before a chosen layer, e.g. to insert magnets.
 - **Rest and night:** dim, big progress screensaver or off; off at night; the first touch only wakes.
 - **Update via PrintDock:** upload the package to PrintDock, install it on the display – no SSH needed.
 - **Bed screws:** guided corner by corner, with live value and turning direction.
@@ -85,4 +86,4 @@ C with [LVGL 9](https://lvgl.io), own DRM driver without libdrm, evdev touch, Mo
 
 ## License
 
-MIT – see [LICENSE](LICENSE). The Kunststoffzeugs logo and mark are excluded.
+MIT – see [LICENSE](LICENSE). Exception: `install/klipper-fix/exclude_object.py` comes from Klipper (GPL-3.0) with fixes from [U1 Fix Pack](https://github.com/DesignMaster-Solutions/u1-fixpack) by Alan de Bortolo. The Kunststoffzeugs logo and mark are excluded.
