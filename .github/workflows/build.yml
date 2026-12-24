@@ -1,0 +1,42 @@
+# Baut PrintDock Screen für den Snapmaker U1; bei einem Tag v* als GitHub-Release
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Werkzeuge
+        run: pip install ziglang==0.13.0.post1 pillow
+      - name: Simulator und Bildschirmfotos
+        run: make -j4 shots
+      - name: Programm für den U1
+        run: make -j4 dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: printdock-screen
+          path: |
+            build/printdock-screen-u1.tar.gz
+            build/install.sh
+            docs/bilder/*.png
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            build/printdock-screen-u1.tar.gz
+            build/install.sh
+          generate_release_notes: true

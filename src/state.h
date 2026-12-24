@@ -1,0 +1,113 @@
+// PrintDock Screen – gemeinsamer Zustand (Netz-Thread schreibt, Oberfläche liest)
+#pragma once
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#define PDS_VERSION "0.4.1"
+#define PDS_TOOLS 4
+
+typedef enum { KLIPPY_UNKNOWN, KLIPPY_READY, KLIPPY_STARTUP, KLIPPY_SHUTDOWN, KLIPPY_ERROR, KLIPPY_OFFLINE } klippy_t;
+typedef enum { JOB_IDLE, JOB_PRINTING, JOB_PAUSED, JOB_COMPLETE, JOB_CANCELLED, JOB_ERROR } job_t;
+
+typedef struct {
+  float temp, target;
+  bool present;
+} heater_t;
+
+typedef struct {
+  bool loaded;            // Material bekannt
+  char material[24];      // z. B. "PLA", "PETG HF"
+  char vendor[32];        // Hersteller
+  uint32_t color;         // 0xRRGGBB
+  bool has_color;
+  int weight_g;           // Rest laut Tag (<0 = unbekannt)
+  bool from_tag;          // Daten kommen vom RFID-Tag
+  bool official;          // Original-Spule (Snapmaker-Tag): am Drucker nicht änderbar
+  char type_raw[16];      // so wie der U1 es speichert (für den Editor)
+  char sub_raw[24];
+  char vendor_raw[32];
+} slot_t;
+
+typedef struct {
+  bool present;           // WLAN-Schnittstelle vorhanden
+  bool up;                // verbunden
+  char ifname[16];
+  char ssid[40];
+  char ip[20];
+  int dbm;                // Signal in dBm (0 = unbekannt)
+  int quality;            // 0..100
+} wifi_t;
+
+// Einzug (filament_feed) je Werkzeug: steckt Filament, was macht er gerade
+typedef struct {
+  bool present;           // Einzugsmodul vorhanden
+  bool detected;          // Filament steckt im Einzug
+  char state[28];         // z. B. "load_feeding", "unload_finish"
+} feed_t;
+
+// Meldung des U1 (exception_manager), z. B. Filament leer, Spule verheddert
+typedef struct {
+  int id, index, code, level;
+  char msg[160];
+} exc_t;
+
+typedef struct {
+  pthread_mutex_t lock;
+
+  // Verbindung
+  bool mr_online;          // Moonraker erreichbar
+  klippy_t klippy;
+  char klippy_msg[160];
+
+  // Druck
+  job_t job;
+  char filename[128];
+  float progress;          // 0..1
+  float print_duration;    // s
+  float total_duration;    // s
+  int layer, layer_total;
+  char message[96];
+
+  heater_t ext[PDS_TOOLS];
+  heater_t bed;
+  int active_tool;         // -1 unbekannt
+  bool homed_xyz;
+  float fan;               // 0..1
+  float speed_factor;      // 1.0 = 100 %
+  float extrude_factor;    // 1.0 = 100 %
+  float z_offset;          // mm (homing_origin z)
+  char main_state[24];     // U1: IDLE, PRINTING, AUTO_LOAD, BED_LEVELING …
+  char action_code[32];
+  feed_t feed[PDS_TOOLS];
+
+  // Druck-Einstellungen des U1 (print_task_config)
+  bool pref_bed_level, pref_flow_calib, pref_timelapse;
+  bool pref_replenish, pref_replenish_any_color, pref_entangle, pref_end_led_off;
+  char pref_entangle_sen[8];  // low, medium, high
+  bool pref_end_unload[PDS_TOOLS];
+  bool pl_valid;              // Druck nach Stromausfall fortsetzbar
+  int nexc;
+  exc_t exc[4];
+
+  slot_t slot[PDS_TOOLS];
+
+  wifi_t wifi;
+  int camera;              // -1 keine Kamera eingerichtet, 0 aus, 1 läuft
+  int light;               // -1 unbekannt, 0 aus, 1 an
+
+  // Ergebnis des letzten markierten Befehls (mr_gcode_tag): für mehrstufige Abläufe wie das Kalibrieren
+  uint32_t done_seq;       // steigt mit jedem fertigen markierten Befehl
+  int done_tag;
+  bool done_ok;
+  char done_msg[160];
+
+  uint32_t revision;       // steigt bei jeder Änderung
+} state_t;
+
+extern state_t g_state;
+
+void state_init(void);
+void pds_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static inline void state_lock(void) { pthread_mutex_lock(&g_state.lock); }
+static inline void state_unlock(void) { pthread_mutex_unlock(&g_state.lock); }

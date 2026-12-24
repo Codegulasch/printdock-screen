@@ -1,0 +1,9 @@
+{
+  "name": "printdock-screen-tools",
+  "private": true,
+  "description": "Nur f\u00fcr scripts/make-fonts.sh (Schriften neu erzeugen)",
+  "license": "MIT",
+  "devDependencies": {
+    "lv_font_conv": "^1.5.2"
+  }
+}

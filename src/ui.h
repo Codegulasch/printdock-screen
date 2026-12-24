@@ -1,0 +1,13 @@
+// PrintDock Screen – Oberfläche im Kunststoffzeugs-Design (hell)
+#pragma once
+#include "lvgl.h"
+
+typedef enum { PAGE_START, PAGE_FILAMENT, PAGE_JOBS, PAGE_CONTROL, PAGE_MAINT, PAGE_SETTINGS, PAGE_COUNT } page_t;
+
+void ui_splash(void);
+void ui_create(void);
+void ui_show(page_t p);
+void ui_update(bool force);   // Werte aus g_state übernehmen
+int ui_exit_request(void);    // != 0: Programm soll mit diesem Code enden
+void ui_sleep_tick(void);     // Display-Timeout
+void ui_debug_open(int what); // Simulator: 0 Verbindungen, 1 Filament-Editor, 2 schließen, 3 Anpassen, 4 Datei, 5 Spule, 10–12 Reiter

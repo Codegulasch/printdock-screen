@@ -1,0 +1,30 @@
+// PrintDock Screen – Einstellungen (JSON-Datei neben dem Programm)
+#pragma once
+#include <stdbool.h>
+
+typedef struct {
+  char path[256];
+  char moonraker[128];   // http://127.0.0.1:7125
+  char display[16];      // auto | drm | fb
+  char drm_device[64];   // /dev/dri/card0
+  char fb_device[64];    // /dev/fb0
+  char touch_device[64]; // /dev/input/event0
+  char backlight[128];   // /sys/class/backlight/backlight
+  int rotation;          // 0, 90, 180, 270
+  int brightness;        // 10..255
+  int sleep_min;         // 0 = nie
+  char light_on[96];     // G-Code für Licht an (leer = Knopf ausblenden)
+  char light_off[96];
+  int preheat_pla[2];    // Düse, Bett
+  int preheat_petg[2];
+  // PrintDock (leer = Kopplung aus PrintDock übernehmen, die als Datei in der Klipper-Konfiguration liegt)
+  char pd_url[128];
+  char pd_key[80];
+  char pd_printer[48];
+} config_t;
+
+extern config_t g_cfg;
+
+void config_defaults(void);
+bool config_load(const char *path);
+bool config_save(void);

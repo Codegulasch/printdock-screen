@@ -1,0 +1,102 @@
+# PrintDock Screen
+
+*[English](README.md)*
+
+Eigene Bedienoberfläche für das Touch-Display des **Snapmaker U1** – ein **Codegulasch**-Projekt im Design von **Kunststoffzeugs**. Sie ersetzt die Snapmaker-Oberfläche (oder HelixScreen) auf dem Drucker und bekommt später ihre Aufträge, Spulen und Wartungen aus [PrintDock](https://github.com/Codegulasch/printdock).
+
+> **Version 0.4.0** – alles Wichtige der Snapmaker-Oberfläche läuft direkt über den Drucker (Moonraker), auch ohne PrintDock. Mit PrintDock gekoppelt kommen Aufträge, Spulen und Wartung dazu.
+
+| Druck | Dateien | PrintDock-Aufträge |
+|---|---|---|
+| ![Druck](docs/bilder/11-druck.png) | ![Dateien](docs/bilder/51-dateien.png) | ![PrintDock](docs/bilder/53-printdock.png) |
+| **Druck vorbereiten** | **Filament** | **Druck anpassen** |
+| ![Druck vorbereiten](docs/bilder/60-druck-vorbereiten.png) | ![Filament](docs/bilder/55-filament-pd.png) | ![Anpassen](docs/bilder/57-druck-anpassen.png) |
+
+## Was drin ist
+
+**Ohne PrintDock (direkt vom Drucker):**
+- **Druck:** Fortschritt, Restzeit und Fertig-Uhrzeit, Schicht, alle vier Düsen und das Bett. Pause, Fortsetzen, Abbrechen. **Anpassen** während des Drucks: Geschwindigkeit, Fluss, Z-Offset (Babystepping), Düse, Bett, Bauteillüfter. Hinweis, wenn ein Druck fertig, abgebrochen oder mit Fehler beendet ist.
+- **Aufträge → Dateien:** alle G-Codes auf dem Drucker mit Vorschaubild, Druckzeit, Filament und Material. Details, **Drucken**, Löschen.
+- **Druck vorbereiten** wie in der Snapmaker-Oberfläche: Die Filamente der Datei (Farbe, Material, Gramm) werden automatisch passenden Werkzeugen zugeordnet (gleiches Material, ähnlichste Farbe), antippen wechselt das Werkzeug, Warnung bei falschem Material oder leerem Werkzeug. Dazu Bett vermessen, Fluss kalibrieren und Zeitraffer. Gestartet wird mit `SDCARD_PRINT_FILE_WITH_PARAMETERS` – genau wie im Original.
+- **Meldungen des U1** (z. B. Filament leer, verheddert) als Dialog mit „Quittieren“; nach einem Stromausfall die Frage, ob der Druck fortgesetzt werden soll.
+- **Druck-Einstellungen:** Filament automatisch nachladen (auch andere Farbe), Verheddern erkennen mit Empfindlichkeit, Licht aus und Filament entladen nach Druckende.
+- **Aufträge → Verlauf:** die letzten Drucke mit Ergebnis, Dauer und Filament, **Nochmal drucken**.
+- **Filament:** Slots T0–T3 mit Material, Farbe, Hersteller und Restgewicht (RFID). **Einstellen** (Material, Hersteller, Variante, Farbe), **Laden** und **Entladen** über den Einzug des U1 (mit Anzeige, was er gerade tut), Werkzeug aktivieren.
+- **Steuerung:** Achsen bewegen, Referenzfahrt, Vorheizen, Bauteillüfter, Licht, Motoren aus.
+- **Wartung → Kalibrieren:** Bett vermessen, Düsenversatz (XY, mit Aufforderung zum Abnehmen der Druckplatte), Resonanz (Input Shaping) – mit den Abläufen der U1-Firmware.
+- **Statusleiste:** Kamera, WLAN (Farbe nach Signal), Drucker. Antippen zeigt WLAN-Name, Signal, IP-Adresse, Kamera und PrintDock.
+- **Einstellungen:** Helligkeit, Display-Timeout, Geräteinfo (Name, Klipper, Moonraker, Speicher), Snapmaker-Oberfläche (einmalig per Neustart), Drucker neu starten oder herunterfahren.
+
+**Mit PrintDock gekoppelt** zusätzlich:
+- **Aufträge → PrintDock:** die nächsten Aufträge für diesen Drucker (fest zugewiesen oder passend), mit Material, Farben, Druckzeit und Bestellung – **Starten** direkt am Drucker.
+- **Filament → Spule:** eine Spule aus dem PrintDock-Lager einem Werkzeug zuordnen oder abnehmen; Nummer und Restgewicht stehen am Slot.
+- **Wartung:** fällige Wartungen aus PrintDock, **Erledigt** direkt am Drucker abhaken.
+
+### Mit PrintDock koppeln
+
+In PrintDock (ab 0.27.0) den U1 bearbeiten und **„PrintDock Screen koppeln“** drücken. PrintDock legt dann Adresse und Schlüssel als `printdock-screen.json` in die Klipper-Konfiguration des Druckers; PrintDock Screen findet die Datei innerhalb einer Minute. Ohne Tippen am Display. Wer es lieber fest einträgt: `printdock_url`, `printdock_key` und `printdock_printer` in der `config.json`.
+
+## Installation
+
+Voraussetzung: SSH-Zugang zum U1 (bei der paxx12-Firmware unter `http://<drucker>/firmware-config/` einschalten; Benutzer `root`).
+
+```bash
+ssh root@<IP-des-U1>
+curl -fsSL https://github.com/Codegulasch/printdock-screen/releases/latest/download/install.sh | sh
+```
+
+Ohne Internet am Drucker: `printdock-screen-u1.tar.gz` und `install.sh` aus dem Release auf den Drucker kopieren (`scp`) und `sh install.sh printdock-screen-u1.tar.gz` ausführen. Danach den Drucker neu starten (`reboot`).
+
+Was die Installation macht:
+- Programm nach `/userdata/printdock-screen/`, Hook nach `/etc/hooks/lmd.d/40-printdock-screen.sh`.
+- Beim Hochfahren legt der Hook PrintDock Screen über `/usr/bin/gui` (Bind-Mount, wie HelixScreen). Der Snapmaker-Dienst `lmd` startet und überwacht es dann wie die Original-Oberfläche – nach einem Absturz startet er es sofort neu, ein laufender Druck geht weiter. An der Firmware wird nichts verändert.
+- Das WLAN läuft mit der Konfiguration der Snapmaker-Oberfläche weiter (`/oem/printer_data/gui/wpa_supplicant.conf`).
+- **HelixScreen** bleibt installiert; solange PrintDock Screen installiert ist, hat es Vorrang.
+- Damit der Hook einen Neustart übersteht, legt die Installation `/oem/.debug` an, falls noch nicht vorhanden (macht HelixScreen genauso).
+- Nach einem **Firmware-Update des U1** die Installation einfach wiederholen.
+
+**Zurück zur Original-Oberfläche:** in PrintDock Screen *Einstellungen → Snapmaker-Oberfläche* (nicht während eines Drucks). Der Drucker startet neu und zeigt einmal die Snapmaker-Oberfläche, beim nächsten Neustart ist PrintDock Screen wieder da. Per SSH geht das mit `/userdata/printdock-screen/printdock-screen.sh snapmaker`. Dauerhaft ausschalten: `printdock-screen.sh aus` und `reboot` (wieder an: `printdock-screen.sh an`).
+
+**Deinstallieren:** `sh /userdata/printdock-screen/uninstall.sh` (mit `--behalten` bleiben die Einstellungen), danach `reboot`. Ist HelixScreen installiert, kommt es nach dem Neustart wieder.
+
+## Einstellungen
+
+`/userdata/printdock-screen/config.json` – wird beim ersten Start angelegt:
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `moonraker` | `http://127.0.0.1:7125` | Moonraker auf dem Drucker |
+| `display` | `auto` | `drm`, `fb` oder `auto` (erst DRM, dann Framebuffer) |
+| `rotation` | `0` | Drehung des Bildes: 0, 90, 180, 270 |
+| `brightness`, `sleep_min` | `200`, `10` | Helligkeit (10–255), Display aus nach Minuten (0 = nie) |
+| `light_on`, `light_off` | `SET_LED LED=cavity_led WHITE=1` / `…=0` | G-Code für das Bauraumlicht |
+| `preheat_pla`, `preheat_petg` | `[210,60]`, `[240,70]` | Düse und Bett beim Vorheizen |
+| `printdock_url`, `printdock_key`, `printdock_printer` | leer | PrintDock fest eintragen (sonst über „Koppeln“ in PrintDock) |
+
+Nach einer Änderung: `/userdata/printdock-screen/printdock-screen.sh neustart`.
+
+## Fehlersuche
+
+- Protokoll: `/userdata/printdock-screen/logs/screen.log`
+- Rohdaten des Druckers (Filament, RFID, Werkzeug): `/userdata/printdock-screen/logs/objekte.json` – hilft, wenn Material oder Farbe falsch angezeigt werden.
+- Status: `/userdata/printdock-screen/printdock-screen.sh status`, Protokoll-Ende: `printdock-screen.sh log`
+- Touch prüfen: `printdock-screen.sh aus`, `reboot`, dann `/userdata/printdock-screen/printdock-screen --touchtest` – zeigt 15 Sekunden lang die Rohdaten des Touch-Controllers
+- WLAN: Das Protokoll enthält alle 10 Minuten und bei jeder Änderung eine Zeile `wlan: …` mit Netz, IP und Signal – so lässt sich ein Abbruch zeitlich zuordnen.
+
+## Selbst bauen
+
+```bash
+pip install ziglang==0.13.0.post1 pillow   # Zig dient als Cross-Compiler für aarch64 (musl, statisch)
+make dist     # build/printdock-screen-u1.tar.gz + build/install.sh
+make shots    # Simulator: Bildschirmfotos aller Seiten nach docs/bilder/
+```
+
+LVGL und cJSON holt das Makefile beim ersten Aufruf nach `third_party/`. Bei einem Tag `v*` baut GitHub Actions das Paket und hängt es an das Release.
+
+Aufbau: C mit [LVGL 9](https://lvgl.io), eigener DRM-Treiber ohne libdrm (`src/display.c`), Touch über evdev, Moonraker per HTTP (`src/moonraker.c`). Schriften (Archivo, IBM Plex Sans, JetBrains Mono) und Logo sind fest eingebaut – siehe [THIRD_PARTY.md](THIRD_PARTY.md).
+
+## Lizenz
+
+MIT – siehe [LICENSE](LICENSE). Logo und Zeichen von Kunststoffzeugs sind davon ausgenommen.
+
+EIN CODEGULASCH-PROJEKT

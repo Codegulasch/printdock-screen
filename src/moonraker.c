@@ -1,0 +1,551 @@
+#include "moonraker.h"
+#include <ctype.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <time.h>
+#include <unistd.h>
+#include "cJSON.h"
+#include "http.h"
+#include "net.h"
+#include "state.h"
+
+#define QUEUE_MAX 32
+
+static char g_base[128];
+static char g_dump[256];
+static pthread_t g_thread, g_cmd_thread;
+static volatile bool g_run;
+
+static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
+static char *q_items[QUEUE_MAX];
+static int q_len;
+
+static char meta_file[128];
+static float meta_total;
+
+// ---------------------------------------------------------------- Warteschlange
+
+static void q_push(char *item) {
+  pthread_mutex_lock(&q_lock);
+  if (q_len < QUEUE_MAX) q_items[q_len++] = item;
+  else free(item);
+  pthread_mutex_unlock(&q_lock);
+}
+static char *q_pop(void) {
+  char *it = NULL;
+  pthread_mutex_lock(&q_lock);
+  if (q_len) {
+    it = q_items[0];
+    memmove(q_items, q_items + 1, sizeof(char *) * (--q_len));
+  }
+  pthread_mutex_unlock(&q_lock);
+  return it;
+}
+
+void mr_gcode(const char *fmt, ...) {
+  char g[1024];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(g, sizeof g, fmt, ap);
+  va_end(ap);
+  char *it = malloc(strlen(g) + 3);
+  sprintf(it, "G:%s", g);
+  q_push(it);
+}
+
+void mr_gcode_tag(int tag, const char *fmt, ...) {
+  char g[3000];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(g, sizeof g, fmt, ap);
+  va_end(ap);
+  char *it = malloc(strlen(g) + 24);
+  sprintf(it, "#%d#G:%s", tag, g);
+  q_push(it);
+}
+
+void mr_post(const char *path) {
+  char *it = malloc(strlen(path) + 3);
+  sprintf(it, "P:%s", path);
+  q_push(it);
+}
+
+void mr_delete(const char *path) {
+  char *it = malloc(strlen(path) + 3);
+  sprintf(it, "D:%s", path);
+  q_push(it);
+}
+
+const char *mr_base(void) { return g_base; }
+
+static void run_item(char *it) {
+  char url[4096];
+  int tag = 0;
+  if (it[0] == '#') {
+    tag = atoi(it + 1);
+    char *e = strchr(it + 1, '#');
+    it = e ? e + 1 : it;
+  }
+  if (it[0] == 'G') {
+    char enc[3600];
+    url_encode(it + 2, enc, sizeof enc);
+    snprintf(url, sizeof url, "%s/printer/gcode/script?script=%s", g_base, enc);
+  } else snprintf(url, sizeof url, "%s%s", g_base, it + 2);
+  // Lange Abläufe (Kalibrieren, Laden) laufen in Klipper weiter, auch wenn die Antwort ausbleibt
+  http_res_t r = http_request(it[0] == 'D' ? "DELETE" : "POST", url, NULL, NULL, it[0] == 'G' ? 30 * 60000 : 15000);
+  if (r.status != 200) pds_log("moonraker: %.200s -> %d %.300s", it + 2, r.status, r.body ? r.body : "");
+  if (tag) {
+    char msg[160] = "";
+    cJSON *o = r.body ? cJSON_Parse(r.body) : NULL;
+    cJSON *e = o ? cJSON_GetObjectItemCaseSensitive(o, "error") : NULL;
+    cJSON *m = e ? cJSON_GetObjectItemCaseSensitive(e, "message") : NULL;
+    if (cJSON_IsString(m)) {
+      // U1-Fehler kommen oft als JSON im Text: {"coded": …, "msg":"…"}
+      const char *x = strstr(m->valuestring, "\"msg\"");
+      if (x && (x = strchr(x + 5, '"'))) {
+        snprintf(msg, sizeof msg, "%s", x + 1);
+        char *q = strchr(msg, '"');
+        if (q) *q = 0;
+      } else snprintf(msg, sizeof msg, "%s", m->valuestring);
+    } else if (!r.status) snprintf(msg, sizeof msg, "keine Antwort von Moonraker");
+    cJSON_Delete(o);
+    state_lock();
+    g_state.done_tag = tag;
+    g_state.done_ok = r.status == 200;
+    snprintf(g_state.done_msg, sizeof g_state.done_msg, "%s", msg);
+    g_state.done_seq++;
+    g_state.revision++;
+    state_unlock();
+  }
+  http_free(&r);
+}
+
+// ---------------------------------------------------------------- Werte lesen
+
+static cJSON *obj(cJSON *o, const char *k) { return o ? cJSON_GetObjectItemCaseSensitive(o, k) : NULL; }
+static double num(cJSON *o, const char *k, double def) {
+  cJSON *v = obj(o, k);
+  return cJSON_IsNumber(v) ? v->valuedouble : def;
+}
+static const char *str(cJSON *o, const char *k) {
+  cJSON *v = obj(o, k);
+  return cJSON_IsString(v) ? v->valuestring : NULL;
+}
+static cJSON *obj_ci(cJSON *o, const char *const *keys) {
+  if (!o) return NULL;
+  for (int i = 0; keys[i]; i++) {
+    cJSON *c;
+    cJSON_ArrayForEach(c, o) if (c->string && !strcasecmp(c->string, keys[i])) return c;
+  }
+  return NULL;
+}
+static bool meaningful(const char *s) {
+  return s && *s && strcasecmp(s, "NONE") && strcasecmp(s, "UNKNOWN") && strcasecmp(s, "null") && strcmp(s, "-");
+}
+
+// Farbe aus Zahl, "#RRGGBB", "RRGGBB", "RRGGBBAA" oder "0xRRGGBB"
+static bool parse_color(cJSON *v, uint32_t *out) {
+  if (cJSON_IsNumber(v)) {
+    double d = v->valuedouble;
+    if (d < 0) return false;
+    uint64_t x = (uint64_t)d;
+    *out = x > 0xFFFFFF ? (uint32_t)((x >> 8) & 0xFFFFFF) : (uint32_t)x; // RGBA → RGB
+    return true;
+  }
+  if (!cJSON_IsString(v) || !meaningful(v->valuestring)) return false;
+  const char *s = v->valuestring;
+  if (*s == '#') s++;
+  else if (!strncasecmp(s, "0x", 2)) s += 2;
+  size_t n = strlen(s);
+  if (n != 6 && n != 8) return false;
+  for (size_t i = 0; i < n; i++) if (!isxdigit((unsigned char)s[i])) return false;
+  char hex[7];
+  memcpy(hex, s, 6);
+  hex[6] = 0;
+  *out = (uint32_t)strtoul(hex, NULL, 16);
+  return true;
+}
+
+static const char *arr_str(cJSON *a, int i) {
+  cJSON *v = cJSON_IsArray(a) ? cJSON_GetArrayItem(a, i) : NULL;
+  return cJSON_IsString(v) ? v->valuestring : NULL;
+}
+
+// print_task_config: Materialien je Werkzeug, so wie der U1 sie eingestellt hat
+static void read_task_config(cJSON *ptc, slot_t *slots) {
+  if (!ptc) return;
+  static const char *k_type[] = { "filament_type", NULL };
+  static const char *k_sub[] = { "filament_sub_type", "filament_subtype", NULL };
+  static const char *k_vendor[] = { "filament_vendor", "filament_brand", "filament_manufacturer", NULL };
+  static const char *k_color[] = { "filament_color_rgba", "filament_color", "filament_colour", "filament_rgba", NULL };
+  cJSON *t = obj_ci(ptc, k_type), *sub = obj_ci(ptc, k_sub), *ven = obj_ci(ptc, k_vendor), *col = obj_ci(ptc, k_color);
+  cJSON *off = obj(ptc, "filament_official");
+  for (int i = 0; i < PDS_TOOLS; i++) {
+    slot_t *s = &slots[i];
+    const char *ty = arr_str(t, i);
+    cJSON *o = cJSON_IsArray(off) ? cJSON_GetArrayItem(off, i) : NULL;
+    s->official = cJSON_IsTrue(o);
+    const char *r1 = arr_str(t, i), *r2 = arr_str(sub, i), *r3 = arr_str(ven, i);
+    snprintf(s->type_raw, sizeof s->type_raw, "%s", meaningful(r1) ? r1 : "");
+    snprintf(s->sub_raw, sizeof s->sub_raw, "%s", meaningful(r2) ? r2 : "");
+    snprintf(s->vendor_raw, sizeof s->vendor_raw, "%s", meaningful(r3) ? r3 : "");
+    if (meaningful(ty)) {
+      s->loaded = true;
+      const char *st = arr_str(sub, i);
+      if (meaningful(st) && strcasecmp(st, "Basic")) snprintf(s->material, sizeof s->material, "%s %s", ty, st);
+      else snprintf(s->material, sizeof s->material, "%s", ty);
+    }
+    const char *vn = arr_str(ven, i);
+    if (meaningful(vn)) snprintf(s->vendor, sizeof s->vendor, "%s", vn);
+    if (cJSON_IsArray(col)) s->has_color = parse_color(cJSON_GetArrayItem(col, i), &s->color);
+  }
+}
+
+// filament_detect: was der RFID-Leser auf den Spulen gefunden hat (Format je Firmware leicht verschieden)
+static void read_tag_entry(cJSON *e, slot_t *s) {
+  static const char *k_type[] = { "MAIN_TYPE", "TYPE", "MATERIAL", "filament_type", NULL };
+  static const char *k_sub[] = { "SUB_TYPE", "SUBTYPE", NULL };
+  static const char *k_vendor[] = { "VENDOR", "MANUFACTURER", "BRAND", NULL };
+  static const char *k_color[] = { "RGB_1", "COLOR", "COLOR_HEX", "RGB", "RGBA", NULL };
+  static const char *k_weight[] = { "WEIGHT", "REMAIN_WEIGHT", "REMAINING_WEIGHT", NULL };
+  cJSON *ty = obj_ci(e, k_type);
+  if (!cJSON_IsString(ty) || !meaningful(ty->valuestring)) return;
+  s->loaded = true;
+  s->from_tag = true;
+  cJSON *sub = obj_ci(e, k_sub);
+  if (cJSON_IsString(sub) && meaningful(sub->valuestring) && strcasecmp(sub->valuestring, "Basic"))
+    snprintf(s->material, sizeof s->material, "%s %s", ty->valuestring, sub->valuestring);
+  else snprintf(s->material, sizeof s->material, "%s", ty->valuestring);
+  cJSON *vn = obj_ci(e, k_vendor);
+  if (cJSON_IsString(vn) && meaningful(vn->valuestring)) snprintf(s->vendor, sizeof s->vendor, "%s", vn->valuestring);
+  uint32_t c;
+  if (parse_color(obj_ci(e, k_color), &c)) s->color = c, s->has_color = true;
+  cJSON *w = obj_ci(e, k_weight);
+  if (cJSON_IsNumber(w) && w->valuedouble > 0) s->weight_g = (int)w->valuedouble;
+}
+static void read_filament_detect(cJSON *fd, slot_t *slots) {
+  if (!fd) return;
+  cJSON *arr = NULL, *c;
+  cJSON_ArrayForEach(c, fd) if (cJSON_IsArray(c) && cJSON_GetArraySize(c) >= 1 && cJSON_IsObject(cJSON_GetArrayItem(c, 0))) {
+    arr = c;
+    break;
+  }
+  if (!arr) return;
+  for (int i = 0; i < PDS_TOOLS && i < cJSON_GetArraySize(arr); i++) read_tag_entry(cJSON_GetArrayItem(arr, i), &slots[i]);
+}
+
+static job_t job_of(const char *s) {
+  if (!s) return JOB_IDLE;
+  if (!strcmp(s, "printing")) return JOB_PRINTING;
+  if (!strcmp(s, "paused")) return JOB_PAUSED;
+  if (!strcmp(s, "complete")) return JOB_COMPLETE;
+  if (!strcmp(s, "cancelled")) return JOB_CANCELLED;
+  if (!strcmp(s, "error")) return JOB_ERROR;
+  return JOB_IDLE;
+}
+
+// Geschätzte Gesamtdauer aus den Dateidaten (einmal je Datei)
+static void fetch_meta(const char *file) {
+  if (!file || !*file || !strcmp(file, meta_file)) return;
+  snprintf(meta_file, sizeof meta_file, "%s", file);
+  meta_total = 0;
+  char enc[300], url[512];
+  url_encode(file, enc, sizeof enc);
+  snprintf(url, sizeof url, "%s/server/files/metadata?filename=%s", g_base, enc);
+  http_res_t r = http_request("GET", url, NULL, NULL, 4000);
+  if (r.status == 200) {
+    cJSON *o = cJSON_Parse(r.body);
+    meta_total = (float)num(obj(o, "result"), "estimated_time", 0);
+    cJSON_Delete(o);
+  }
+  http_free(&r);
+}
+
+// Rohdaten für die Fehlersuche ablegen (nur wenn sich etwas geändert hat)
+static void dump_objects(cJSON *status) {
+  if (!g_dump[0]) return;
+  static char *last;
+  static time_t last_t;
+  cJSON *d = cJSON_CreateObject();
+  const char *keys[] = { "print_task_config", "filament_detect", "toolhead", "print_stats", NULL };
+  for (int i = 0; keys[i]; i++) {
+    cJSON *v = obj(status, keys[i]);
+    if (v) cJSON_AddItemToObject(d, keys[i], cJSON_Duplicate(v, 1));
+  }
+  cJSON_DeleteItemFromObject(obj(d, "print_stats"), "print_duration");
+  cJSON_DeleteItemFromObject(obj(d, "print_stats"), "total_duration");
+  cJSON_DeleteItemFromObject(obj(d, "print_stats"), "filament_used");
+  char *txt = cJSON_Print(d);
+  cJSON_Delete(d);
+  if (last && !strcmp(last, txt) && time(NULL) - last_t < 600) {
+    free(txt);
+    return;
+  }
+  FILE *f = fopen(g_dump, "wb");
+  if (f) {
+    fputs(txt, f);
+    fclose(f);
+  }
+  free(last);
+  last = txt;
+  last_t = time(NULL);
+}
+
+static const char *QUERY =
+  "/printer/objects/query?webhooks&print_stats&virtual_sdcard&display_status&toolhead&fan"
+  "&extruder&extruder1&extruder2&extruder3&heater_bed&print_task_config&filament_detect&led%20cavity_led"
+  "&gcode_move&machine_state_manager&filament_feed%20left&filament_feed%20right&exception_manager";
+
+static void poll_once(void) {
+  char url[512];
+  snprintf(url, sizeof url, "%s%s", g_base, QUERY);
+  http_res_t r = http_request("GET", url, NULL, NULL, 3000);
+  cJSON *o = r.status == 200 ? cJSON_Parse(r.body) : NULL;
+  cJSON *st = obj(obj(o, "result"), "status");
+
+  if (!st) {
+    // Moonraker erreichbar, Klipper aber nicht bereit? → Zustand aus /server/info
+    klippy_t k = KLIPPY_OFFLINE;
+    char msg[160] = "";
+    if (r.status) {
+      http_res_t ri;
+      snprintf(url, sizeof url, "%s/server/info", g_base);
+      ri = http_request("GET", url, NULL, NULL, 3000);
+      cJSON *io = ri.status == 200 ? cJSON_Parse(ri.body) : NULL;
+      const char *ks = str(obj(io, "result"), "klippy_state");
+      k = !ks ? KLIPPY_UNKNOWN : !strcmp(ks, "ready") ? KLIPPY_READY : !strcmp(ks, "startup") ? KLIPPY_STARTUP : !strcmp(ks, "shutdown") ? KLIPPY_SHUTDOWN : KLIPPY_ERROR;
+      cJSON_Delete(io);
+      http_free(&ri);
+      snprintf(url, sizeof url, "%s/printer/info", g_base);
+      ri = http_request("GET", url, NULL, NULL, 3000);
+      io = ri.status == 200 ? cJSON_Parse(ri.body) : NULL;
+      const char *m = str(obj(io, "result"), "state_message");
+      if (m) snprintf(msg, sizeof msg, "%s", m);
+      cJSON_Delete(io);
+      http_free(&ri);
+    }
+    state_lock();
+    g_state.mr_online = r.status != 0;
+    g_state.klippy = k == KLIPPY_READY ? KLIPPY_STARTUP : k;
+    snprintf(g_state.klippy_msg, sizeof g_state.klippy_msg, "%s", msg);
+    g_state.revision++;
+    state_unlock();
+    cJSON_Delete(o);
+    http_free(&r);
+    return;
+  }
+
+  cJSON *ps = obj(st, "print_stats"), *th = obj(st, "toolhead");
+  const char *file = str(ps, "filename");
+  job_t job = job_of(str(ps, "state"));
+  if (job == JOB_PRINTING || job == JOB_PAUSED) fetch_meta(file);
+
+  slot_t slots[PDS_TOOLS];
+  memset(slots, 0, sizeof slots);
+  for (int i = 0; i < PDS_TOOLS; i++) slots[i].weight_g = -1;
+  read_task_config(obj(st, "print_task_config"), slots);
+  read_filament_detect(obj(st, "filament_detect"), slots);
+  dump_objects(st);
+
+  state_lock();
+  g_state.mr_online = true;
+  const char *ws = str(obj(st, "webhooks"), "state");
+  g_state.klippy = !ws || !strcmp(ws, "ready") ? KLIPPY_READY : !strcmp(ws, "shutdown") ? KLIPPY_SHUTDOWN : !strcmp(ws, "startup") ? KLIPPY_STARTUP : KLIPPY_ERROR;
+  const char *wm = str(obj(st, "webhooks"), "state_message");
+  snprintf(g_state.klippy_msg, sizeof g_state.klippy_msg, "%s", wm ? wm : "");
+  g_state.job = job;
+  snprintf(g_state.filename, sizeof g_state.filename, "%s", file ? file : "");
+  const char *msg = str(ps, "message");
+  snprintf(g_state.message, sizeof g_state.message, "%s", msg ? msg : "");
+  float prog = (float)num(obj(st, "virtual_sdcard"), "progress", 0);
+  float dprog = (float)num(obj(st, "display_status"), "progress", 0);
+  g_state.progress = dprog > 0 ? dprog : prog;
+  g_state.print_duration = (float)num(ps, "print_duration", 0);
+  g_state.total_duration = meta_total;
+  cJSON *info = obj(ps, "info");
+  g_state.layer = (int)num(info, "current_layer", 0);
+  g_state.layer_total = (int)num(info, "total_layer", 0);
+  static const char *ext_names[PDS_TOOLS] = { "extruder", "extruder1", "extruder2", "extruder3" };
+  for (int i = 0; i < PDS_TOOLS; i++) {
+    cJSON *e = obj(st, ext_names[i]);
+    g_state.ext[i].present = e && cJSON_GetArraySize(e) > 0;
+    g_state.ext[i].temp = (float)num(e, "temperature", 0);
+    g_state.ext[i].target = (float)num(e, "target", 0);
+  }
+  cJSON *b = obj(st, "heater_bed");
+  g_state.bed.present = b && cJSON_GetArraySize(b) > 0;
+  g_state.bed.temp = (float)num(b, "temperature", 0);
+  g_state.bed.target = (float)num(b, "target", 0);
+  const char *ae = str(th, "extruder");
+  g_state.active_tool = !ae ? -1 : !strcmp(ae, "extruder") ? 0 : (ae[8] >= '1' && ae[8] <= '3' ? ae[8] - '0' : -1);
+  const char *ha = str(th, "homed_axes");
+  g_state.homed_xyz = ha && strchr(ha, 'x') && strchr(ha, 'y') && strchr(ha, 'z');
+  g_state.fan = (float)num(obj(st, "fan"), "speed", 0);
+  cJSON *led = obj(obj(st, "led cavity_led"), "color_data");
+  g_state.light = -1;
+  if (cJSON_IsArray(led) && cJSON_GetArraySize(led) > 0) {
+    cJSON *px = cJSON_GetArrayItem(led, 0), *c;
+    g_state.light = 0;
+    cJSON_ArrayForEach(c, px) if (cJSON_IsNumber(c) && c->valuedouble > 0.01) g_state.light = 1;
+  }
+  memcpy(g_state.slot, slots, sizeof slots);
+  cJSON *tc = obj(st, "print_task_config");
+  g_state.pref_bed_level = cJSON_IsTrue(obj(tc, "auto_bed_leveling"));
+  g_state.pref_flow_calib = cJSON_IsTrue(obj(tc, "flow_calibrate"));
+  g_state.pref_timelapse = cJSON_IsTrue(obj(tc, "time_lapse_camera"));
+  g_state.pref_replenish = cJSON_IsTrue(obj(tc, "auto_replenish_filament"));
+  g_state.pref_replenish_any_color = cJSON_IsTrue(obj(tc, "replenish_ignore_color"));
+  g_state.pref_entangle = cJSON_IsTrue(obj(tc, "filament_entangle_detect"));
+  g_state.pref_end_led_off = cJSON_IsTrue(obj(tc, "end_led_turn_off"));
+  const char *sen = str(tc, "filament_entangle_sen");
+  snprintf(g_state.pref_entangle_sen, sizeof g_state.pref_entangle_sen, "%s", sen ? sen : "medium");
+  cJSON *eu = obj(tc, "end_unload_filament");
+  for (int i = 0; i < PDS_TOOLS; i++) g_state.pref_end_unload[i] = cJSON_IsTrue(cJSON_GetArrayItem(eu, i));
+  g_state.pl_valid = cJSON_IsTrue(obj(obj(st, "virtual_sdcard"), "pl_env_valid"));
+  g_state.nexc = 0;
+  cJSON *ex, *exl = obj(obj(st, "exception_manager"), "exceptions");
+  cJSON_ArrayForEach(ex, exl) {
+    if (g_state.nexc >= 4) break;
+    exc_t *e = &g_state.exc[g_state.nexc++];
+    e->id = (int)num(ex, "id", 0);
+    e->index = (int)num(ex, "index", 0);
+    e->code = (int)num(ex, "code", 0);
+    e->level = (int)num(ex, "level", 0);
+    const char *m = str(ex, "message");
+    snprintf(e->msg, sizeof e->msg, "%s", m ? m : "");
+  }
+  cJSON *gm = obj(st, "gcode_move");
+  g_state.speed_factor = (float)num(gm, "speed_factor", 1);
+  g_state.extrude_factor = (float)num(gm, "extrude_factor", 1);
+  cJSON *ho = obj(gm, "homing_origin");
+  g_state.z_offset = cJSON_IsArray(ho) && cJSON_GetArraySize(ho) >= 3 ? (float)cJSON_GetArrayItem(ho, 2)->valuedouble : 0;
+  cJSON *ms = obj(st, "machine_state_manager");
+  const char *mst = str(ms, "main_state"), *mac = str(ms, "action_code");
+  snprintf(g_state.main_state, sizeof g_state.main_state, "%s", mst ? mst : "");
+  snprintf(g_state.action_code, sizeof g_state.action_code, "%s", mac ? mac : "");
+  memset(g_state.feed, 0, sizeof g_state.feed);
+  static const char *feeds[2] = { "filament_feed left", "filament_feed right" };
+  for (int f = 0; f < 2; f++) {
+    cJSON *fo = obj(st, feeds[f]), *ch;
+    cJSON_ArrayForEach(ch, fo) {
+      if (!ch->string || strncmp(ch->string, "extruder", 8)) continue;
+      int t = atoi(ch->string + 8);
+      if (t < 0 || t >= PDS_TOOLS) continue;
+      g_state.feed[t].present = cJSON_IsTrue(obj(ch, "module_exist"));
+      g_state.feed[t].detected = cJSON_IsTrue(obj(ch, "filament_detected"));
+      const char *cs = str(ch, "channel_state");
+      snprintf(g_state.feed[t].state, sizeof g_state.feed[t].state, "%s", cs ? cs : "");
+    }
+  }
+  g_state.revision++;
+  state_unlock();
+
+  cJSON_Delete(o);
+  http_free(&r);
+}
+
+// WLAN alle 5 s lesen und Änderungen ins Protokoll schreiben (Fehlersuche: WLAN-Abbrüche)
+static void wifi_tick(void) {
+  static wifi_t prev;
+  static time_t last_log;
+  wifi_t w;
+  wifi_read(&w);
+  time_t now = time(NULL);
+  bool changed = w.up != prev.up || strcmp(w.ip, prev.ip) || strcmp(w.ssid, prev.ssid);
+  if (changed || now - last_log >= 600) {
+    if (!w.present) pds_log("wlan: keine WLAN-Schnittstelle");
+    else if (w.up) pds_log("wlan: verbunden mit \"%s\", %s, Signal %d dBm (%d %%)", w.ssid, w.ip, w.dbm, w.quality);
+    else pds_log("wlan: NICHT verbunden (%s)", w.ifname);
+    last_log = now;
+  }
+  prev = w;
+  state_lock();
+  g_state.wifi = w;
+  g_state.revision++;
+  state_unlock();
+}
+
+// Kamera: läuft, wenn das Standbild der ersten in Moonraker eingerichteten Kamera antwortet
+static void camera_tick(void) {
+  char url[512];
+  int cam = -1;
+  snprintf(url, sizeof url, "%s/server/webcams/list", g_base);
+  http_res_t r = http_request("GET", url, NULL, NULL, 3000);
+  cJSON *o = r.status == 200 ? cJSON_Parse(r.body) : NULL;
+  cJSON *list = obj(obj(o, "result"), "webcams");
+  cJSON *first = cJSON_IsArray(list) ? cJSON_GetArrayItem(list, 0) : NULL;
+  const char *snap = str(first, "snapshot_url");
+  if (first) cam = 0;
+  if (snap && *snap) {
+    if (!strncmp(snap, "http://", 7)) snprintf(url, sizeof url, "%s", snap);
+    else snprintf(url, sizeof url, "http://127.0.0.1%s%s", snap[0] == '/' ? "" : "/", snap);
+    http_res_t s = http_request("GET", url, NULL, NULL, 3000);
+    cam = s.status == 200 && s.len > 100 ? 1 : 0;
+    http_free(&s);
+  }
+  cJSON_Delete(o);
+  http_free(&r);
+  state_lock();
+  if (g_state.camera != cam) g_state.revision++;
+  g_state.camera = cam;
+  state_unlock();
+}
+
+// Befehle in eigenem Thread: ein langer Ablauf (z. B. Kalibrieren) hält die Anzeige nicht an
+static void *cmd_main(void *arg) {
+  (void)arg;
+  while (g_run) {
+    char *it;
+    while ((it = q_pop())) {
+      run_item(it);
+      free(it);
+    }
+    usleep(30 * 1000);
+  }
+  return NULL;
+}
+
+static void *thread_main(void *arg) {
+  (void)arg;
+  struct timespec last = { 0 }, last_wifi = { 0 }, last_cam = { 0 };
+  bool first = true;
+  while (g_run) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    long ms = (now.tv_sec - last.tv_sec) * 1000 + (now.tv_nsec - last.tv_nsec) / 1000000;
+    if (ms >= 1000) {
+      last = now;
+      poll_once();
+    }
+    if (first || now.tv_sec - last_wifi.tv_sec >= 5) {
+      last_wifi = now;
+      wifi_tick();
+    }
+    if (first || now.tv_sec - last_cam.tv_sec >= 30) {
+      last_cam = now;
+      camera_tick();
+    }
+    first = false;
+    usleep(50 * 1000);
+  }
+  return NULL;
+}
+
+void mr_start(const char *base_url, const char *dump_path) {
+  snprintf(g_base, sizeof g_base, "%s", base_url);
+  size_t n = strlen(g_base);
+  while (n && g_base[n - 1] == '/') g_base[--n] = 0;
+  snprintf(g_dump, sizeof g_dump, "%s", dump_path ? dump_path : "");
+  g_run = true;
+  pthread_create(&g_thread, NULL, thread_main, NULL);
+  pthread_create(&g_cmd_thread, NULL, cmd_main, NULL);
+}
+
+void mr_stop(void) {
+  g_run = false;
+  pthread_join(g_thread, NULL);
+  pthread_detach(g_cmd_thread); // kann in einem langen Befehl stecken
+}

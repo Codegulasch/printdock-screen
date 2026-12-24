@@ -1,0 +1,42 @@
+# Changelog
+
+## 0.4.1
+- Scrollen funktioniert jetzt überall in Listen und Menüs, nicht nur, wenn der Finger auf einem Knopf startet (die Listen waren nicht „klickbar“, LVGL hat das Wischen dann an der Liste vorbeigeleitet).
+
+## 0.4.0
+- **Druck vorbereiten** wie im Original: Filamente der Datei (aus den Moonraker-Metadaten und dem Slicer-Block der G-Code-Datei) werden Werkzeugen zugeordnet – Vorschlag nach Material und Farbe, antippen wechselt, Warnung bei falschem Material/leerem Werkzeug. Optionen Bett vermessen, Fluss kalibrieren, Zeitraffer. Start mit `SDCARD_PRINT_FILE_WITH_PARAMETERS` (MAP_TABLE, Filamenttypen, Düsentemperaturen, Flussfaktoren).
+- **Meldungen des U1** (exception_manager) als Dialog mit „Quittieren“ (`CLEAR_EXCEPTION`).
+- **Fortsetzen nach Stromausfall** (`SDCARD_PRINT_PL_RESTORE` / verwerfen).
+- **Druck-Einstellungen** in den Einstellungen (`SET_PRINT_PREFERENCES`): automatisch nachladen, auch andere Farbe, Verheddern erkennen + Empfindlichkeit, Licht aus und Filament entladen nach Druckende.
+
+## 0.3.0
+- **Aufträge → Dateien:** G-Codes auf dem Drucker mit Vorschaubild, Druckzeit, Filament, Material; Details, Drucken, Löschen.
+- **Aufträge → Verlauf:** letzte Drucke mit Ergebnis, Dauer, Filament; Nochmal drucken.
+- **Druck anpassen:** Geschwindigkeit, Fluss, Z-Offset, Düse, Bett, Bauteillüfter während des Drucks.
+- **Hinweis bei Druckende** (fertig, abgebrochen, Fehler).
+- **Filament laden und entladen** über den Einzug des U1 (`AUTO_FEEDING`), Zustand des Einzugs am Slot.
+- **Kalibrieren:** Bett vermessen, Düsenversatz (zweistufig, mit Druckplatte abnehmen), Resonanz.
+- **Geräteinfo** und **Drucker neu starten / herunterfahren** in den Einstellungen.
+- **PrintDock-Kopplung:** Aufträge starten, Spulen zuordnen, Wartung abhaken. Kopplung per Knopf in PrintDock (Datei in der Klipper-Konfiguration) oder fest in `config.json`.
+- Befehle laufen in einem eigenen Thread – lange Abläufe halten die Anzeige nicht mehr an.
+
+## 0.2.1
+- **Start über `lmd`** wie HelixScreen: Ein Hook (`/etc/hooks/lmd.d/40-printdock-screen.sh`) legt PrintDock Screen beim Hochfahren über `/usr/bin/gui`. Die Snapmaker-Oberfläche wird nicht mehr beendet oder gesperrt – das hat das Display belegt, das WLAN unterbrochen und den Autostart verhindert. Das alte Startskript entfernt die Installation.
+- WLAN startet mit der Konfiguration der Snapmaker-Oberfläche.
+- „Snapmaker-Oberfläche“: Merker setzen und Drucker neu starten, der Hook lässt dann einmal die Original-Oberfläche laufen.
+- Display: mehrere Versuche beim Hochfahren, genaue Meldungen im Protokoll.
+- Leichteres Scrollen (Wischen wird früher erkannt, läuft länger nach).
+- WLAN-Signal in Prozent aus dBm (zeigte vorher immer 7 %).
+- Protokoll schreibt das Programm selbst; neue Hilfsbefehle `printdock-screen.sh status|neustart|snapmaker|aus|an|log`, Touch-Test `printdock-screen --touchtest`.
+
+## 0.2.0
+- **Filament einstellen** direkt am Drucker: Material, Hersteller, Variante und Farbe pro Slot (U1-Befehl `SET_PRINT_FILAMENT_CONFIG`, gespeichert im Drucker). Gesperrt für Original-Spulen mit Snapmaker-Tag und während eines Drucks.
+- **Statusleiste:** Kamera, WLAN mit Signal und Drucker; Antippen öffnet die Verbindungsübersicht (WLAN-Name, Signal, IP, Kamera).
+- **Licht** des Bauraums (`cavity_led`) an/aus, mit Anzeige des Zustands.
+- **Snapmaker-Oberfläche** startet den Drucker jetzt einmal mit der Original-Oberfläche neu, statt sie von Hand zu starten (dabei fehlten ihr Einstellungen wie das WLAN). Nicht während eines Drucks.
+- Absturz: PrintDock Screen startet sich mit wachsender Pause neu, statt die Oberfläche zu wechseln.
+- Protokoll mit Zeitstempeln und WLAN-Zeilen (alle 10 Minuten und bei jeder Änderung).
+- „EIN CODEGULASCH-PROJEKT“.
+
+## 0.1.0
+- Erste Version: Druck, Filament (Anzeige), Steuerung, Einstellungen, Installer.
