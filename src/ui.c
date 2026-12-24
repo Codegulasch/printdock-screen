@@ -235,10 +235,24 @@ static void toast(const char *txt) {
 typedef void (*confirm_cb_t)(void);
 static lv_obj_t *dlg;
 static confirm_cb_t dlg_cb, dlg_cancel_cb;
+// Ist schon ein Dialog offen, wartet der nächste hier – sonst ginge z. B. „Druckplatte abnehmen“ verloren
+#define DLG_WAIT 6
+static struct dlg_item {
+  char title[64], text[300], ok[32], cancel[32];
+  bool has_ok;
+  btn_kind_t kind;
+  confirm_cb_t cb, cancel_cb;
+} dlg_wait[DLG_WAIT];
+static int dlg_nwait;
+static void confirm_ex(const char *title, const char *text, const char *ok, btn_kind_t kind, confirm_cb_t cb, const char *cancel, confirm_cb_t cancel_cb);
 static void dlg_close(lv_event_t *e) {
   (void)e;
   if (dlg) lv_obj_delete_async(dlg);
   dlg = NULL;
+  if (!dlg_nwait) return;
+  struct dlg_item d = dlg_wait[0];
+  memmove(dlg_wait, dlg_wait + 1, sizeof *dlg_wait * --dlg_nwait);
+  confirm_ex(d.title, d.text, d.has_ok ? d.ok : NULL, d.kind, d.cb, d.cancel, d.cancel_cb);
 }
 static void dlg_cancel(lv_event_t *e) {
   confirm_cb_t cb = dlg_cancel_cb;
@@ -250,14 +264,26 @@ static void dlg_ok(lv_event_t *e) {
   dlg_close(e);
   if (cb) cb();
 }
-static void confirm_ex(const char *title, const char *text, const char *ok, btn_kind_t kind, confirm_cb_t cb, const char *cancel, confirm_cb_t cancel_cb);
 static void confirm(const char *title, const char *text, const char *ok, btn_kind_t kind, confirm_cb_t cb) {
   confirm_ex(title, text, ok, kind, cb, "Abbrechen", NULL);
 }
 // Hinweis mit nur einem Knopf
 static void notice(const char *title, const char *text) { confirm_ex(title, text, NULL, B_GO, NULL, "OK", NULL); }
 static void confirm_ex(const char *title, const char *text, const char *ok, btn_kind_t kind, confirm_cb_t cb, const char *cancel, confirm_cb_t cancel_cb) {
-  if (dlg) return;
+  ui_wake(); // ein Dialog im dunklen Display hilft niemandem
+  if (dlg) {
+    if (dlg_nwait >= DLG_WAIT) return;
+    struct dlg_item *d = &dlg_wait[dlg_nwait++];
+    snprintf(d->title, sizeof d->title, "%s", title);
+    snprintf(d->text, sizeof d->text, "%s", text);
+    snprintf(d->ok, sizeof d->ok, "%s", ok ? ok : "");
+    snprintf(d->cancel, sizeof d->cancel, "%s", cancel);
+    d->has_ok = ok != NULL;
+    d->kind = kind;
+    d->cb = cb;
+    d->cancel_cb = cancel_cb;
+    return;
+  }
   dlg_cb = cb;
   dlg_cancel_cb = cancel_cb;
   dlg = box(lv_layer_top());
@@ -1897,14 +1923,17 @@ static void page_jobs(lv_obj_t *p) {
 
 // ---------------------------------------------------------------- Seite: Wartung (Kalibrieren und Wartung aus PrintDock)
 
-enum { TAG_MESH = 201, TAG_SHAPER = 203, TAG_PA = 205, TAG_XY1 = 211, TAG_XY2 = 212 };
+enum { TAG_MESH = 201, TAG_MESH_PLATE = 202, TAG_SHAPER = 203, TAG_PA = 205, TAG_XY1 = 211, TAG_XY2 = 212, TAG_XY_PLATE = 213 };
 static struct {
-  lv_obj_t *state_lbl, *cal_btn[4], *pd_box;
+  lv_obj_t *state_lbl, *quit_btn, *cal_btn[4], *pd_box;
   int running; // laufender Ablauf (TAG_…), 0 = keiner
+  const char *wait; // worauf der Ablauf beim Menschen wartet (Druckplatte), NULL = nichts
   uint32_t seen_seq;
 } M;
 
 static const char *machine_text(const char *ms, const char *ac) {
+  if (M.wait) return M.wait;
+  if (!strcmp(ac, "DETECT_PLATE")) return "Druckplatte wird geprüft …";
   if (!ms[0] || !strcmp(ms, "IDLE")) return "bereit";
   if (!strcmp(ms, "PRINTING")) return "druckt";
   if (!strcmp(ms, "BED_LEVELING")) return "Bett wird vermessen …";
@@ -1917,8 +1946,19 @@ static const char *machine_text(const char *ms, const char *ac) {
 }
 
 static void do_mesh(void) {
-  mr_gcode_tag(TAG_MESH, "G28\nAUTO_BED_MESH_CALIBRATE");
+  // erst prüfen, ob die Druckplatte liegt; das Vermessen folgt in cal_check
+  M.wait = NULL;
+  mr_gcode_tag(TAG_MESH_PLATE, "G28\nDETECT_BED_PLATE PRESENCE=1");
   M.running = TAG_MESH;
+  toast("Druckplatte wird geprüft …");
+}
+static void mesh_abort(void) {
+  M.wait = NULL;
+  M.running = 0;
+  toast("Bettvermessung abgebrochen");
+}
+static void mesh_run(void) {
+  mr_gcode_tag(TAG_MESH, "AUTO_BED_MESH_CALIBRATE");
   toast("Bettvermessung läuft – das Bett heizt zuerst auf");
 }
 static void do_shaper(void) {
@@ -1966,9 +2006,14 @@ static void do_xy1(void) {
   M.running = TAG_XY1;
   toast("Düsen werden vorbereitet …");
 }
+static void xy_plate(void) {
+  M.wait = NULL;
+  mr_gcode_tag(TAG_XY_PLATE, "EXTRUDER_OFFSET_ACTION_DETECT_PLATE PRESENCE=0");
+  M.running = TAG_XY2;
+  toast("Druckplatte wird geprüft …");
+}
 static void do_xy2(void) {
   mr_gcode_tag(TAG_XY2,
-               "EXTRUDER_OFFSET_ACTION_DETECT_PLATE PRESENCE=0\n"
                "EXTRUDER_OFFSET_ACTION_PROBE_CALIBRATE TOOL_ID=T0\nEXTRUDER_OFFSET_ACTION_PROBE_CALIBRATE TOOL_ID=T1\n"
                "EXTRUDER_OFFSET_ACTION_PROBE_CALIBRATE TOOL_ID=T2\nEXTRUDER_OFFSET_ACTION_PROBE_CALIBRATE TOOL_ID=T3\n"
                "EXTRUDER_OFFSET_ACTION_EXIT");
@@ -1977,8 +2022,14 @@ static void do_xy2(void) {
 }
 static void xy_abort(void) {
   mr_gcode("EXTRUDER_OFFSET_ACTION_EXIT");
+  M.wait = NULL;
   M.running = 0;
   toast("Kalibrierung abgebrochen");
+}
+// Kalibrierung hängt noch im U1, ohne dass wir sie führen (z. B. nach einem Neustart der Oberfläche)
+static void quit_cb(lv_event_t *e) {
+  (void)e;
+  confirm("Kalibrierung beenden?", "Der U1 steckt noch in der Düsenkalibrierung. Beenden schaltet die Heizungen aus und gibt den Drucker wieder frei. Die alten Werte bleiben.", "Beenden", B_RED, xy_abort);
 }
 
 static void cal_cb(lv_event_t *e) {
@@ -2009,7 +2060,7 @@ static void cal_check(const state_t *st) {
   switch (st->done_tag) {
     case TAG_XY1:
       if (st->done_ok)
-        confirm_ex("Druckplatte abnehmen", "Die Düsen sind vorbereitet. Jetzt die Druckplatte abnehmen – der U1 tastet die Düsen am Bett ab. Dann „Weiter“.", "Weiter", B_GO, do_xy2, "Abbrechen", xy_abort);
+        confirm_ex("Druckplatte abnehmen", "Die Düsen sind vorbereitet. Jetzt die Druckplatte abnehmen – der U1 tastet die Düsen am Bett ab. Dann „Weiter“.", "Weiter", B_GO, xy_plate, "Abbrechen", xy_abort), M.wait = "wartet: Druckplatte abnehmen";
       else {
         mr_gcode("EXTRUDER_OFFSET_ACTION_EXIT");
         M.running = 0;
@@ -2017,9 +2068,32 @@ static void cal_check(const state_t *st) {
         notice("Düsenversatz", t);
       }
       return;
+    case TAG_XY_PLATE:
+      if (st->done_ok) do_xy2();
+      else if (strstr(st->done_msg, "plate")) {
+        M.wait = "wartet: Druckplatte abnehmen";
+        confirm_ex("Druckplatte liegt noch", "Der U1 erkennt noch eine Druckplatte. Platte abnehmen, dann „Nochmal prüfen“. Die Düsen bleiben vorbereitet.", "Nochmal prüfen", B_GO, xy_plate, "Abbrechen", xy_abort);
+      } else {
+        mr_gcode("EXTRUDER_OFFSET_ACTION_EXIT");
+        M.running = 0;
+        snprintf(t, sizeof t, "Prüfen der Druckplatte fehlgeschlagen: %s", st->done_msg[0] ? st->done_msg : "unbekannter Fehler");
+        notice("Düsenversatz", t);
+      }
+      return;
+    case TAG_MESH_PLATE:
+      if (st->done_ok) mesh_run();
+      else if (strstr(st->done_msg, "plate")) {
+        M.wait = "wartet: Druckplatte auflegen";
+        confirm_ex("Druckplatte auflegen", "Zum Bettvermessen muss die Druckplatte drauf sein, der U1 erkennt aber keine. Platte sauber und leer auflegen, dann „Weiter“.", "Weiter", B_GO, do_mesh, "Abbrechen", mesh_abort);
+      } else {
+        M.running = 0;
+        snprintf(t, sizeof t, "Fehlgeschlagen: %s", st->done_msg[0] ? st->done_msg : "unbekannter Fehler");
+        notice("Bett vermessen", t);
+      }
+      return;
     case TAG_XY2:
       M.running = 0;
-      if (st->done_ok) notice("Düsenversatz gespeichert", "Fertig. Die Druckplatte wieder auflegen.");
+      if (st->done_ok) notice("Druckplatte wieder auflegen", "Der Düsenversatz ist gemessen und gespeichert. Jetzt die Druckplatte wieder auflegen, vorher nicht drucken und nicht leveln.");
       else {
         mr_gcode("EXTRUDER_OFFSET_ACTION_EXIT");
         snprintf(t, sizeof t, "Messung fehlgeschlagen: %s", st->done_msg[0] ? st->done_msg : "unbekannter Fehler");
@@ -2125,6 +2199,9 @@ static void page_maint(lv_obj_t *p) {
   lv_obj_set_flex_align(sc, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   label(sc, "Drucker", &kz_text_12, C_TINTE);
   M.state_lbl = label(sc, "", &kz_mono_10, C_LAUCH);
+  M.quit_btn = button(sc, "Beenden", B_RED, quit_cb, NULL);
+  lv_obj_set_size(M.quit_btn, 84, 28);
+  show(M.quit_btn, false);
   overline(c, "// kalibrieren");
   static const char *titles[4] = { "Bett vermessen", "Düsenversatz (XY)", "Resonanz (Input Shaping)", "Pressure Advance (Fluss)" };
   static const char *texts[4] = { "Höhenkarte der Druckplatte · ca. 10 min", "Vier Düsen zueinander ausrichten · ca. 20 min", "Schwingungen messen und ausgleichen · ca. 5 min",
@@ -2153,6 +2230,7 @@ static void update_maint(const state_t *st) {
   lv_label_set_text(M.state_lbl, machine_text(st->main_state, st->action_code));
   bool ok = st->klippy == KLIPPY_READY && st->job != JOB_PRINTING && st->job != JOB_PAUSED && !M.running;
   for (int i = 0; i < 4; i++) enable(M.cal_btn[i], ok);
+  show(M.quit_btn, !M.running && !strcmp(st->main_state, "XYZ_OFFSET_CALIBRATE"));
 }
 
 // ---------------------------------------------------------------- Seite: Steuerung
@@ -2963,6 +3041,13 @@ static void u1_messages(const state_t *st) {
   if (dlg) return;
   for (int k = 0; k < st->nexc; k++) {
     if (exc_was_seen(&st->exc[k])) continue;
+    // Druckplatte fehlt/liegt noch: dafür hat der laufende Ablauf einen eigenen Dialog mit „Weiter“
+    if (M.running && st->exc[k].id == 530 && (st->exc[k].code == 10 || st->exc[k].code == 11 || st->exc[k].code == 17)) {
+      if (exc_seen_n < 8) exc_seen[exc_seen_n++] = st->exc[k];
+      cur_exc = st->exc[k];
+      exc_clear();
+      continue;
+    }
     if (exc_seen_n < 8) exc_seen[exc_seen_n++] = st->exc[k];
     cur_exc = st->exc[k];
     char t[260];
@@ -3415,6 +3500,7 @@ void ui_sleep_tick(void) {
     backlight_set(g_cfg.backlight, g_cfg.brightness);
     last_bl_write = lv_tick_get();
   }
+  if (M.wait) return; // wartet auf den Menschen: Display anlassen
   uint32_t idle = lv_display_get_inactive_time(NULL);
   if (night_now() && idle > 60000u) return rest_enter(3);
   if (g_cfg.sleep_min <= 0 || idle < (uint32_t)g_cfg.sleep_min * 60000u) return;
@@ -3545,11 +3631,28 @@ void ui_debug_open(int what) {
   } else if (what == 16) { // Update bereit
     if (SP) snprintf(SP->update_ver, sizeof SP->update_ver, "0.6.1");
     update_tick();
+  } else if (what == 17 || what == 18) { // Kalibrierung: Druckplatte abnehmen / auflegen, während schon ein Hinweis offen ist
+    notice("Hinweis", "Ein anderer Dialog ist gerade offen.");
+    rest_enter(3);
+    M.running = what == 17 ? TAG_XY1 : TAG_MESH;
+    state_lock();
+    g_state.done_tag = what == 17 ? TAG_XY1 : TAG_MESH_PLATE;
+    g_state.done_ok = what == 17;
+    snprintf(g_state.done_msg, sizeof g_state.done_msg, "%s", what == 17 ? "" : "The plate has been removed");
+    g_state.done_seq++;
+    g_state.revision++;
+    state_unlock();
+    ui_update(true);
+    printf("Dialog wartet: %d, Display wach: %s\n", dlg_nwait, rest ? "nein" : "ja");
+    dlg_close(NULL);
   } else {
     status_close(NULL);
     fe_close(NULL);
     ov_close(NULL);
+    dlg_nwait = 0;
     dlg_close(NULL);
+    M.running = 0;
+    M.wait = NULL;
     ui_wake();
     if (SP) SP->update_ver[0] = 0;
   }

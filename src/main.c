@@ -287,6 +287,7 @@ static int run_sim(const char *dir) {
     { PAGE_START, 8, "62-pause-filament", 0 }, { PAGE_START, 9, "63-kamera", 0 },
     { PAGE_START, 13, "64-teil-ueberspringen", 0 }, { PAGE_START, 14, "65-druck-fertig", 1 }, { PAGE_START, 15, "66-bildschirmschoner", 0 },
     { PAGE_SETTINGS, 16, "67-update", 1 },
+    { PAGE_MAINT, 17, "68-platte-abnehmen", 1 }, { PAGE_MAINT, 18, "69-platte-auflegen", 1 },
   };
   for (unsigned i = 0; i < sizeof shots / sizeof *shots; i++) {
     sim_state(shots[i].variant);

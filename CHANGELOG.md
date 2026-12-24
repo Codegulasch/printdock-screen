@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1
+- **Fehler behoben:** Beim Kalibrieren konnte „Druckplatte abnehmen“ verloren gehen, wenn gerade ein anderer Hinweis offen war; danach blieben alle Kalibrier-Knöpfe gesperrt. Dialoge warten jetzt hintereinander.
+- Dialoge wecken das Display; solange die Kalibrierung auf die Druckplatte wartet, bleibt es an.
+- **Düsenversatz:** Liegt die Druckplatte noch, lässt sich die Prüfung wiederholen, ohne die Düsen neu vorzubereiten.
+- **Bett vermessen:** prüft zuerst, ob die Druckplatte liegt, und bittet sonst, sie aufzulegen.
+- Steckt der U1 noch in der Düsenkalibrierung (z. B. nach einem Neustart der Oberfläche), gibt es unter Wartung „Beenden“.
+
 ## 0.6.0
 - **Druck fertig:** Am Ende erscheint eine Karte mit Bild, Druckzeit und Filamentverbrauch. Mit PrintDock gekoppelt: „Platte ist frei“ meldet die geräumte Platte an PrintDock, „Nächsten starten“ startet direkt den nächsten Auftrag aus der Warteschlange.
 - **Teil überspringen:** Unter „Anpassen“ zeigt eine Draufsicht alle Teile des laufenden Drucks; ein Tipp lässt ein misslungenes Teil weg, die anderen laufen weiter (Klipper `EXCLUDE_OBJECT`, braucht „Label objects“ im Slicer).
