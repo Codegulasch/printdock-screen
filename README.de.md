@@ -4,7 +4,7 @@
 
 Eigene Bedienoberfläche für das Touch-Display des **Snapmaker U1** – ein **Codegulasch**-Projekt im Design von **Kunststoffzeugs**. Sie ersetzt die Snapmaker-Oberfläche (oder HelixScreen) auf dem Drucker und bekommt später ihre Aufträge, Spulen und Wartungen aus [PrintDock](https://github.com/Codegulasch/printdock).
 
-> **Version 0.8.0** – alles Wichtige der Snapmaker-Oberfläche läuft direkt über den Drucker (Moonraker), auch ohne PrintDock. Mit PrintDock gekoppelt kommen Aufträge, Spulen und Wartung dazu.
+> **Version 0.9.0** – alles Wichtige der Snapmaker-Oberfläche läuft direkt über den Drucker (Moonraker), auch ohne PrintDock. Mit PrintDock gekoppelt kommen Aufträge, Spulen und Wartung dazu.
 
 | Druck | Dateien | PrintDock-Aufträge |
 |---|---|---|
@@ -26,6 +26,9 @@ Eigene Bedienoberfläche für das Touch-Display des **Snapmaker U1** – ein **C
 - **Wartung → Kalibrieren:** Bett vermessen, Düsenversatz (XY, mit Aufforderung zum Abnehmen der Druckplatte), Resonanz (Input Shaping) und Pressure Advance je Düse – mit den Abläufen der U1-Firmware.
 - **Druck fertig:** Karte mit Bild, Zeit und Verbrauch; „Platte ist frei“ und „Nächsten starten“ direkt an PrintDock.
 - **Teil überspringen:** misslungenes Teil im laufenden Druck antippen und weglassen. Eine mitgelieferte Korrektur behebt dabei einen Fehler der U1-Firmware 1.4.0 bis 2.2.0.
+- **Schichten und Live-Ansicht:** jede Schicht als Draufsicht, im Druck live mit Düsenposition; Pause direkt an der gezeigten Schicht setzen.
+- **Bettkarte:** Höhenkarte in Farbe mit Hinweis, ob die Bettschrauben dran sind.
+- **Großer Alarm:** ganzes Display pulsiert bei einer Störung oder wenn der Drucker von selbst pausiert.
 - **Pause einplanen:** Druck vor einer gewählten Schicht anhalten, z. B. um Magnete einzulegen.
 - **Ruhe und Nacht:** dunkler, Fortschritt groß oder aus; nachts aus; erste Berührung weckt nur.
 - **Update über PrintDock:** Paket in PrintDock hochladen, am Display installieren – kein SSH mehr nötig.

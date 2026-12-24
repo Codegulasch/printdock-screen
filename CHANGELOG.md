@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+- **Schichten ansehen:** Draufsicht jeder Schicht mit Schieberegler, in den Farben aus dem Slicer. Als Vorschau bei jeder Datei („Schichten“) und im laufenden Druck. „Hier pausieren“ setzt die Pause direkt vor die gezeigte Schicht. Antippen vergrößert vierfach.
+- **Live-Ansicht:** im laufenden Druck zeichnet das Display mit, was die Düse gerade druckt; was in der Schicht noch kommt, ist blass. Zu öffnen über das Farbfeld auf der Druck-Seite oder unter „Anpassen“.
+- **Bettkarte:** Wartung → Bett vermessen → „Karte“ zeigt Höhen und Tiefen in Farbe mit Messwerten und sagt, ob sich das Einstellen der Schrauben lohnt. Erscheint nach dem Vermessen von selbst.
+- **Großer Alarm:** Bei einer Störung (rot) oder wenn der Drucker von selbst pausiert (gelb, auch bei einer eingeplanten Pause) pulsiert das ganze Display, bis jemand tippt oder der Druck weiterläuft. Abschaltbar in den Einstellungen.
+
 ## 0.8.0
 - **Teil überspringen, Korrektur für den U1:** Nach dem Überspringen konnte der Kopf bei der nächsten Pause oder beim nächsten Kopfwechsel an eine falsche Stelle fahren (Abbruch mit „Move out of range“ oder Düse über dem Bett). Das ist ein Fehler in der U1-Firmware bis einschließlich 2.2.0. Der Installer bringt eine korrigierte Klipper-Datei mit, die beim Start über das Original gelegt wird; die Firmware selbst bleibt unverändert. Bei unbekannter Firmware passiert nichts, dann warnt das Display vor dem Überspringen. Stand unter Einstellungen, abschaltbar mit `printdock-screen.sh korrektur-aus`. Korrektur von Alan de Bortolo ([U1 Fix Pack](https://github.com/DesignMaster-Solutions/u1-fixpack), GPL-3.0).
 - **Pause einplanen:** unter „Anpassen“ eine Schicht wählen, vor der der Druck anhält, etwa für Magnete, Muttern oder einen Farbwechsel. Braucht Schichtangaben vom Slicer.

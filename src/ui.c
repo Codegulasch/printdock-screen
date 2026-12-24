@@ -8,6 +8,7 @@
 #include "config.h"
 #include "data.h"
 #include "display.h"
+#include "gview.h"
 #include "http.h"
 #include "moonraker.h"
 #include "state.h"
@@ -313,7 +314,7 @@ static void confirm_ex(const char *title, const char *text, const char *ok, btn_
 
 static struct {
   lv_obj_t *root, *body, *foot, *title;
-  int kind; // 1 Anpassen, 2 Datei, 3 Verlauf, 4 PrintDock-Auftrag, 5 Spule wählen, 6 Vorbereiten, 7 Kamera, 8 Druck fertig, 9 Objekte, 10 Bettschrauben, 11 Pause planen
+  int kind; // 1 Anpassen, 2 Datei, 3 Verlauf, 4 PrintDock-Auftrag, 5 Spule wählen, 6 Vorbereiten, 7 Kamera, 8 Druck fertig, 9 Objekte, 10 Bettschrauben, 11 Pause planen, 12 Schichten, 13 Bettkarte
   int idx;
 } OV;
 static void ov_close(lv_event_t *e) {
@@ -452,6 +453,77 @@ static lv_obj_t *scroll_col(lv_obj_t *parent, int gap) {
 }
 
 static void nav_cb(lv_event_t *e) { ui_show((page_t)(intptr_t)lv_event_get_user_data(e)); }
+
+// ---------------------------------------------------------------- Großer Alarm: ganzes Display pulsiert, bis jemand tippt
+static struct {
+  lv_obj_t *root;
+  uint32_t since, c0, c1;
+  bool still;
+} AL;
+static void alarm_anim(void *o, int32_t v) { lv_obj_set_style_bg_color(o, lv_color_mix(C(AL.c1), C(AL.c0), (uint8_t)v), 0); }
+static void alarm_close(void) {
+  if (AL.root) lv_obj_delete_async(AL.root);
+  AL.root = NULL;
+}
+static void alarm_cb(lv_event_t *e) {
+  (void)e;
+  alarm_close();
+}
+// red: Störung, sonst „braucht dich“ (gelb)
+static void alarm_show(bool red, const char *title, const char *text) {
+  if (!g_cfg.alarm) return;
+  ui_wake();
+  if (AL.root) lv_obj_delete(AL.root);
+  AL.c0 = red ? 0xB3263E : C_EIGELB;
+  AL.c1 = red ? 0x6E1022 : 0xFFE07A;
+  AL.since = lv_tick_get();
+  AL.still = false;
+  uint32_t fg = red ? 0xFFFFFF : C_TINTE;
+  AL.root = box(lv_layer_sys());
+  lv_obj_set_size(AL.root, lv_pct(100), lv_pct(100));
+  lv_obj_set_style_bg_opa(AL.root, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(AL.root, C(AL.c0), 0);
+  lv_obj_set_style_pad_all(AL.root, 24, 0);
+  lv_obj_set_style_pad_row(AL.root, 10, 0);
+  lv_obj_set_flex_flow(AL.root, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(AL.root, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+  lv_obj_add_flag(AL.root, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(AL.root, alarm_cb, LV_EVENT_CLICKED, NULL);
+  label(AL.root, ICON_WARN, &kz_icons_22, fg);
+  lv_obj_t *t = label(AL.root, title, &kz_disp_30, fg);
+  lv_obj_set_width(t, lv_pct(100));
+  lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
+  t = label(AL.root, text, &kz_text_14b, fg);
+  lv_obj_set_width(t, lv_pct(100));
+  lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
+  lv_obj_set_style_max_height(t, 110, 0);
+  lv_obj_set_style_margin_bottom(t, 8, 0);
+  label(AL.root, "Antippen zum Quittieren", &kz_text_12, fg);
+  lv_anim_t a;
+  lv_anim_init(&a);
+  lv_anim_set_var(&a, AL.root);
+  lv_anim_set_exec_cb(&a, alarm_anim);
+  lv_anim_set_values(&a, 0, 255);
+  lv_anim_set_duration(&a, 550);
+  lv_anim_set_playback_duration(&a, 550);
+  lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+  lv_anim_start(&a);
+}
+// true = Display wach halten. Nach 10 Minuten hört das Pulsieren auf, nach 30 gilt wieder die normale Ruhe.
+static bool alarm_tick(const state_t *st) {
+  if (!AL.root) return false;
+  uint32_t t = lv_tick_elaps(AL.since);
+  if (st->job == JOB_PRINTING && st->nexc == 0 && t > 3000 && st->klippy == KLIPPY_READY) { // läuft wieder, z. B. aus PrintDock fortgesetzt
+    alarm_close();
+    return false;
+  }
+  if (t > 600000 && !AL.still) {
+    AL.still = true;
+    lv_anim_delete(AL.root, alarm_anim);
+    lv_obj_set_style_bg_color(AL.root, C(AL.c0), 0);
+  }
+  return t < 1800000;
+}
 
 // ---------------------------------------------------------------- Seite: Druck
 
@@ -816,6 +888,216 @@ static void pl_open(lv_event_t *e) {
   pl_show();
 }
 
+static void cal_ask(int k);
+static void mesh_open(lv_event_t *e);
+// ---------------------------------------------------------------- Schichten ansehen, live und als Vorschau
+static uint32_t *canvas_px; // ein Bildspeicher für Schichten und Bettkarte (nie beide zugleich offen)
+static lv_obj_t *canvas_new(lv_obj_t *parent) {
+  if (!canvas_px) canvas_px = malloc(GV_PX * GV_PX * 4);
+  if (!canvas_px) return NULL;
+  for (int i = 0; i < GV_PX * GV_PX; i++) canvas_px[i] = 0xFFF6F0E7;
+  lv_obj_t *c = lv_canvas_create(parent);
+  lv_canvas_set_buffer(c, canvas_px, GV_PX, GV_PX, LV_COLOR_FORMAT_XRGB8888);
+  return c;
+}
+static struct {
+  char path[160];
+  lv_obj_t *cv, *dot, *slider, *num, *of, *z, *msg, *live, *pause;
+  lv_timer_t *timer;
+  uint32_t seq;
+  bool init, drag, printing; // printing: das ist die Datei, die gerade läuft
+  int sel, n;                // gewählte Schicht (Index)
+} LY;
+static bool ly_is_printing(void) {
+  state_lock();
+  bool p = (g_state.job == JOB_PRINTING || g_state.job == JOB_PAUSED) && !strcmp(g_state.filename, LY.path);
+  state_unlock();
+  return p;
+}
+static void ly_live_style(bool on) {
+  if (on) lv_obj_add_style(LY.live, &st_btn_go, 0);
+  else lv_obj_remove_style(LY.live, &st_btn_go, 0);
+  btn_text(LY.live, on ? "Live" : "Live zeigen");
+}
+static void ly_pick(int idx) {
+  if (!LY.init) return;
+  LY.sel = idx < 0 ? 0 : idx >= LY.n ? LY.n - 1 : idx;
+  gv_show(LY.sel);
+  lv_slider_set_value(LY.slider, LY.sel, LV_ANIM_OFF);
+}
+static void ly_slide_cb(lv_event_t *e) {
+  lv_event_code_t c = lv_event_get_code(e);
+  LY.drag = c == LV_EVENT_VALUE_CHANGED;
+  if (c == LV_EVENT_VALUE_CHANGED) ly_pick((int)lv_slider_get_value(LY.slider));
+}
+static void ly_step_cb(lv_event_t *e) { ly_pick(LY.sel + (int)(intptr_t)lv_event_get_user_data(e)); }
+static void ly_live_cb(lv_event_t *e) {
+  (void)e;
+  gv_live(true);
+}
+static void ly_zoom_cb(lv_event_t *e) {
+  lv_point_t p;
+  lv_area_t a;
+  lv_indev_get_point(lv_indev_active(), &p);
+  lv_obj_get_coords(lv_event_get_target_obj(e), &a);
+  if (LY.init) gv_zoom((float)(p.x - a.x1), (float)(p.y - a.y1));
+}
+static void ly_pause_cb(lv_event_t *e) {
+  (void)e;
+  int no = gv_number(LY.sel);
+  state_lock();
+  int cur = g_state.layer, set = g_state.pause_layer;
+  state_unlock();
+  char t[64];
+  if (set && set == no) {
+    mr_gcode("SET_PAUSE_AT_LAYER ENABLE=0 LAYER=0");
+    toast("Geplante Pause gelöscht");
+  } else if (no > cur + 1) {
+    mr_gcode("SET_PAUSE_AT_LAYER ENABLE=1 LAYER=%d", no);
+    snprintf(t, sizeof t, "Pause vor Schicht %d eingeplant", no);
+    toast(t);
+  }
+}
+static void ly_tick_cb(lv_timer_t *tm) {
+  if (!OV.root || OV.kind != 12) {
+    gv_close();
+    lv_timer_delete(tm);
+    LY.timer = NULL;
+    return;
+  }
+  gv_info_t g;
+  gv_info(&g);
+  char b[96];
+  if (g.state <= 0) {
+    if (g.state < 0) snprintf(b, sizeof b, "%s", g.err);
+    else snprintf(b, sizeof b, "Datei wird gelesen … %d %%", g.pct);
+    lv_label_set_text(LY.msg, b);
+    show(LY.msg, true);
+    return;
+  }
+  LY.printing = ly_is_printing();
+  if (!LY.init) {
+    LY.init = true;
+    LY.n = g.nlayers;
+    lv_slider_set_range(LY.slider, 0, LY.n > 1 ? LY.n - 1 : 1);
+    enable(LY.slider, LY.n > 1);
+    show(LY.msg, false);
+    if (LY.printing) gv_live(true);
+    else ly_pick(0);
+    return;
+  }
+  if (gv_copy(canvas_px, &LY.seq)) lv_obj_invalidate(LY.cv);
+  if (g.live) {
+    LY.sel = g.idx;
+    if (!LY.drag) lv_slider_set_value(LY.slider, g.idx, LV_ANIM_OFF);
+  }
+  int no = gv_number(LY.sel);
+  snprintf(b, sizeof b, "%d", no);
+  lv_label_set_text(LY.num, b);
+  snprintf(b, sizeof b, "von %d", gv_number(LY.n - 1));
+  lv_label_set_text(LY.of, b);
+  if (g.idx == LY.sel) {
+    snprintf(b, sizeof b, "Höhe %.2f mm", g.z);
+    for (char *c = b; *c; c++) if (*c == '.') *c = ',';
+    lv_label_set_text(LY.z, b);
+  }
+  show(LY.live, LY.printing);
+  ly_live_style(g.live);
+  bool dot = g.live && g.live_ok && g.dot_x >= 0 && g.dot_y >= 0 && g.dot_x < GV_PX && g.dot_y < GV_PX;
+  show(LY.dot, dot);
+  if (dot) lv_obj_set_pos(LY.dot, (int)g.dot_x - 5, (int)g.dot_y - 5);
+  state_lock();
+  int cur = g_state.layer, set = g_state.pause_layer, tot = g_state.layer_total;
+  state_unlock();
+  show(LY.pause, LY.printing && tot > 0);
+  if (LY.printing && tot > 0) {
+    bool del = set && set == no;
+    enable(LY.pause, del || no > cur + 1);
+    btn_text(LY.pause, del ? "Pause löschen" : "Hier pausieren");
+  }
+}
+static void layers_open(const char *path) {
+  char p[160];
+  snprintf(p, sizeof p, "%s", path); // path kann aus dem Fenster stammen, das gleich verschwindet
+  lv_obj_t *b = ov_open(12, "Schichten", false);
+  if (LY.timer) lv_timer_delete(LY.timer);
+  memset(&LY, 0, sizeof LY);
+  snprintf(LY.path, sizeof LY.path, "%s", p);
+  lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
+  lv_obj_set_style_pad_column(b, 20, 0);
+  lv_obj_t *m = card(b);
+  lv_obj_set_size(m, GV_PX + 2, GV_PX + 2);
+  LY.cv = canvas_new(m);
+  if (!LY.cv) return;
+  lv_obj_add_flag(LY.cv, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(LY.cv, ly_zoom_cb, LV_EVENT_CLICKED, NULL);
+  LY.dot = box(m);
+  lv_obj_set_size(LY.dot, 11, 11);
+  lv_obj_set_style_radius(LY.dot, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_color(LY.dot, C(C_LAUCH), 0);
+  lv_obj_set_style_bg_opa(LY.dot, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_color(LY.dot, C(0xFFFFFF), 0);
+  lv_obj_set_style_border_width(LY.dot, 2, 0);
+  show(LY.dot, false);
+  LY.msg = label(m, "Datei wird gelesen …", &kz_text_12, C_GED);
+  lv_obj_set_width(LY.msg, 210);
+  lv_label_set_long_mode(LY.msg, LV_LABEL_LONG_WRAP);
+  lv_obj_set_style_text_align(LY.msg, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_center(LY.msg);
+  // Schieberegler: oben ist oben im Teil
+  LY.slider = lv_slider_create(b);
+  lv_obj_set_size(LY.slider, 12, 228);
+  lv_obj_set_style_margin_ver(LY.slider, 11, 0);
+  lv_obj_set_style_bg_color(LY.slider, C(C_SPUR), 0);
+  lv_obj_set_style_bg_opa(LY.slider, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_color(LY.slider, C(C_LINIE), 0);
+  lv_obj_set_style_border_width(LY.slider, 1, 0);
+  lv_obj_set_style_bg_color(LY.slider, C(C_LAUCH), LV_PART_INDICATOR);
+  lv_obj_set_style_bg_color(LY.slider, C(C_LAUCH), LV_PART_KNOB);
+  lv_obj_set_style_pad_all(LY.slider, 7, LV_PART_KNOB);
+  lv_obj_set_ext_click_area(LY.slider, 16);
+  lv_obj_add_event_cb(LY.slider, ly_slide_cb, LV_EVENT_VALUE_CHANGED, NULL);
+  lv_obj_add_event_cb(LY.slider, ly_slide_cb, LV_EVENT_RELEASED, NULL);
+  enable(LY.slider, false);
+  lv_obj_t *c = col(b, 6);
+  lv_obj_set_flex_grow(c, 1);
+  lv_obj_set_height(c, lv_pct(100));
+  lv_obj_t *nr = row(c, 6);
+  lv_obj_set_flex_align(nr, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+  LY.num = label(nr, "–", &kz_disp_30, C_TINTE);
+  LY.of = label(nr, "", &kz_text_12, C_GED);
+  lv_obj_set_style_pad_bottom(LY.of, 5, 0);
+  LY.z = label(c, "", &kz_text_12, C_GED);
+  lv_obj_t *sr = row(c, 6);
+  static const char *const ic[2] = { ICON_MINUS, ICON_PLUS };
+  for (int i = 0; i < 2; i++) {
+    lv_obj_t *k = button(sr, ic[i], B_NORMAL, ly_step_cb, (void *)(intptr_t)(i ? 1 : -1));
+    lv_obj_add_event_cb(k, ly_step_cb, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(intptr_t)(i ? 1 : -1));
+    lv_obj_set_style_text_font(lv_obj_get_child(k, 0), &kz_icons_14, 0);
+    lv_obj_set_flex_grow(k, 1);
+  }
+  LY.live = button(c, "Live zeigen", B_NORMAL, ly_live_cb, NULL);
+  lv_obj_set_width(LY.live, lv_pct(100));
+  show(LY.live, false);
+  LY.pause = button(c, "Hier pausieren", B_NORMAL, ly_pause_cb, NULL);
+  lv_obj_set_width(LY.pause, lv_pct(100));
+  show(LY.pause, false);
+  lv_obj_t *h = label(c, "Bild antippen: Lupe an und aus", &kz_text_12, C_GED);
+  lv_obj_set_width(h, lv_pct(100));
+  lv_label_set_long_mode(h, LV_LABEL_LONG_WRAP);
+  gv_open(LY.path);
+  LY.timer = lv_timer_create(ly_tick_cb, 100, NULL);
+}
+static void layers_print_cb(lv_event_t *e) { // Schichten des laufenden Drucks
+  (void)e;
+  char p[160];
+  state_lock();
+  snprintf(p, sizeof p, "%s", g_state.filename);
+  state_unlock();
+  if (p[0]) layers_open(p);
+}
+
 static void tune_open(lv_event_t *e) {
   (void)e;
   lv_obj_t *b = ov_open(1, "Druck anpassen", false);
@@ -835,8 +1117,9 @@ static void tune_open(lv_event_t *e) {
     char t[64];
     if (set_l) snprintf(t, sizeof t, "Pause vor Schicht %d ändern", set_l);
     else snprintf(t, sizeof t, "Pause einplanen");
-    lv_obj_t *pb = button(b, t, B_NORMAL, pl_open, NULL);
-    lv_obj_set_size(pb, lv_pct(100), 40);
+    lv_obj_t *rw = row(b, 6);
+    lv_obj_set_flex_grow(button(rw, "Schichten ansehen", B_NORMAL, layers_print_cb, NULL), 1);
+    lv_obj_set_flex_grow(button(rw, t, B_NORMAL, pl_open, NULL), 1);
   }
   for (int i = 0; i < TU_N; i++) {
     lv_obj_t *c = card(b);
@@ -907,14 +1190,19 @@ static void page_start(lv_obj_t *p) {
   lv_obj_set_size(sw, 96, 96);
   lv_obj_set_style_bg_color(sw, C(C_WERKBANK), 0);
   S.swatch = box(sw);
-  lv_obj_set_size(S.swatch, 56, 56);
+  lv_obj_set_size(S.swatch, 50, 50);
   lv_obj_set_style_radius(S.swatch, LV_RADIUS_CIRCLE, 0);
   lv_obj_set_style_bg_opa(S.swatch, LV_OPA_COVER, 0);
   lv_obj_set_style_border_color(S.swatch, C(C_LINIE), 0);
   lv_obj_set_style_border_width(S.swatch, 1, 0);
   lv_obj_align(S.swatch, LV_ALIGN_CENTER, 0, -8);
   S.swatch_tool = label(sw, "T0", &kz_mono_10, C_GED);
-  lv_obj_align(S.swatch_tool, LV_ALIGN_BOTTOM_MID, 0, -5);
+  lv_obj_align(S.swatch_tool, LV_ALIGN_TOP_LEFT, 6, 4);
+  lv_obj_t *lvb = label(sw, "Schichten", &kz_text_12b, C_LAUCH);
+  lv_obj_align(lvb, LV_ALIGN_BOTTOM_MID, 0, -5);
+  lv_obj_add_flag(sw, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_style(sw, &st_btn_pr, LV_STATE_PRESSED);
+  lv_obj_add_event_cb(sw, layers_print_cb, LV_EVENT_CLICKED, NULL);
   lv_obj_t *info = col(top, 2);
   lv_obj_set_flex_grow(info, 1);
   lv_obj_set_height(info, LV_SIZE_CONTENT);
@@ -1783,6 +2071,10 @@ static void detail_head(lv_obj_t *b, const thumb_t *t, const char *icon, const c
   }
 }
 
+static void layers_file_cb(lv_event_t *e) {
+  (void)e;
+  layers_open(act_path);
+}
 static void file_detail_open(int i) {
   if (!SF || i >= SF->n) return;
   const file_t *f = &SF->items[i];
@@ -1808,6 +2100,7 @@ static void file_detail_open(int i) {
   lv_obj_t *x = button(OV.foot, ICON_TRASH, B_NORMAL, delete_cb, NULL);
   lv_obj_set_width(x, 56);
   lv_obj_set_style_text_font(lv_obj_get_child(x, 0), &kz_icons_14, 0);
+  lv_obj_set_width(button(OV.foot, "Schichten", B_NORMAL, layers_file_cb, NULL), 110);
   lv_obj_t *p = button(OV.foot, "Drucken", B_GO, print_cb, NULL);
   lv_obj_set_flex_grow(p, 1);
   enable(p, printer_ready());
@@ -2345,8 +2638,8 @@ static void sc_tick(const state_t *st) {
   sc_show(st);
 }
 
-static void cal_cb(lv_event_t *e) {
-  int k = (int)(intptr_t)lv_event_get_user_data(e);
+static void cal_cb(lv_event_t *e) { cal_ask((int)(intptr_t)lv_event_get_user_data(e)); }
+static void cal_ask(int k) {
   if (!printer_ready()) {
     toast("Der Drucker ist gerade nicht bereit");
     return;
@@ -2441,7 +2734,10 @@ static void cal_check(const state_t *st) {
     case TAG_MESH:
     case TAG_SHAPER:
       M.running = 0;
-      if (st->done_ok) notice(st->done_tag == TAG_MESH ? "Bett vermessen" : "Resonanz gemessen", "Fertig, die Werte sind gespeichert.");
+      if (st->done_ok && st->done_tag == TAG_MESH && !dlg) {
+        toast("Bett vermessen, die Werte sind gespeichert");
+        mesh_open(NULL);
+      } else if (st->done_ok) notice(st->done_tag == TAG_MESH ? "Bett vermessen" : "Resonanz gemessen", "Fertig, die Werte sind gespeichert.");
       else {
         snprintf(t, sizeof t, "Fehlgeschlagen: %s", st->done_msg[0] ? st->done_msg : "unbekannter Fehler");
         notice(st->done_tag == TAG_MESH ? "Bett vermessen" : "Resonanz messen", t);
@@ -2511,6 +2807,113 @@ static void maint_pd_rebuild(void) {
   }
 }
 
+// ---------------------------------------------------------------- Höhenkarte des Betts
+static struct {
+  lv_obj_t *map, *cv, *msg, *side;
+  bool busy;
+} BM;
+static void bm_start_cb(lv_event_t *e) {
+  int k = (int)(intptr_t)lv_event_get_user_data(e);
+  ov_close(NULL);
+  cal_ask(k);
+}
+static void bm_fill(const mesh_t *m) {
+  if (!m->ok) {
+    lv_label_set_text(BM.msg, m->err);
+    return;
+  }
+  show(BM.msg, false);
+  mesh_draw(m, canvas_px, GV_PX);
+  lv_obj_invalidate(BM.cv);
+  bool nums = m->nx <= 7 && m->ny <= 7;
+  char b[160];
+  for (int y = 0; y < m->ny; y++)
+    for (int x = 0; x < m->nx; x++) {
+      float fx = (float)x / (m->nx - 1), fy = 1 - (float)y / (m->ny - 1), z = m->z[y][x];
+      if (!nums) continue;
+      uint32_t c = mesh_color(m, z);
+      bool dark = ((c >> 16 & 255) * 54 + (c >> 8 & 255) * 183 + (c & 255) * 19) >> 8 < 140;
+      snprintf(b, sizeof b, "%+.2f", z);
+      if (b[2] == '.') b[2] = ',';
+      lv_obj_t *l = label(BM.map, b, &kz_mono_10, dark ? 0xFFFFFF : C_TINTE);
+      lv_obj_set_width(l, 34);
+      lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+      lv_obj_set_pos(l, 2 + (int)(fx * (GV_PX - 38)), 4 + (int)(fy * (GV_PX - 21)));
+    }
+  float d = m->hi - m->lo;
+  lv_obj_t *r = row(BM.side, 6);
+  lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+  snprintf(b, sizeof b, "%.2f", d);
+  if (b[1] == '.') b[1] = ',';
+  label(r, b, &kz_disp_30, C_TINTE);
+  lv_obj_set_style_pad_bottom(label(r, "mm Unterschied", &kz_text_12, C_GED), 5, 0);
+  const struct { const char *t; float v; } kvs[2] = { { "Höchster Punkt", m->hi }, { "Tiefster Punkt", m->lo } };
+  for (int i = 0; i < 2; i++) {
+    lv_obj_t *k = row(BM.side, 6);
+    lv_obj_set_flex_align(k, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_t *sq = box(k);
+    lv_obj_set_size(sq, 14, 14);
+    lv_obj_set_style_radius(sq, 4, 0);
+    lv_obj_set_style_bg_opa(sq, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(sq, C(mesh_color(m, kvs[i].v)), 0);
+    lv_obj_set_flex_grow(label(k, kvs[i].t, &kz_text_12, C_GED), 1);
+    snprintf(b, sizeof b, "%+.2f", kvs[i].v);
+    if (b[2] == '.') b[2] = ',';
+    label(k, b, &kz_text_12b, C_TINTE);
+  }
+  // Schräglage (Ecken) von Wölbung unterscheiden: nur gegen Schräglage helfen die Schrauben
+  float c[4] = { m->z[0][0], m->z[0][m->nx - 1], m->z[m->ny - 1][m->nx - 1], m->z[m->ny - 1][0] }, lo = c[0], hi = c[0];
+  for (int i = 1; i < 4; i++) lo = c[i] < lo ? c[i] : lo, hi = c[i] > hi ? c[i] : hi;
+  lv_obj_t *t = label(BM.side, d <= 0.25f ? "Das Bett ist schön eben." : hi - lo > 0.25f ? "Die Ecken sind ungleich hoch. Bettschrauben einstellen lohnt sich."
+                                                                      : "Die Ecken passen, das Bett ist etwas gewölbt. Das gleicht der U1 beim Drucken aus.", &kz_text_12, C_TINTE);
+  lv_obj_set_width(t, lv_pct(100));
+  lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
+  lv_obj_set_style_pad_ver(t, 4, 0);
+}
+static void bm_tick(lv_timer_t *tm) {
+  static mesh_t m;
+  bool open = OV.root && OV.kind == 13;
+  if (mesh_take(&m) && open) bm_fill(&m);
+  else if (open) return;
+  BM.busy = false;
+  lv_timer_delete(tm);
+}
+static void mesh_open(lv_event_t *e) {
+  (void)e;
+  lv_obj_t *b = ov_open(13, "Bettkarte", false);
+  lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
+  lv_obj_set_style_pad_column(b, 14, 0);
+  BM.map = card(b);
+  lv_obj_set_size(BM.map, GV_PX + 2, GV_PX + 2);
+  BM.cv = canvas_new(BM.map);
+  BM.msg = label(BM.map, "Wird geladen …", &kz_text_12, C_GED);
+  lv_obj_set_width(BM.msg, 210);
+  lv_label_set_long_mode(BM.msg, LV_LABEL_LONG_WRAP);
+  lv_obj_set_style_text_align(BM.msg, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_center(BM.msg);
+  lv_obj_t *c = col(b, 6);
+  lv_obj_set_flex_grow(c, 1);
+  lv_obj_set_height(c, GV_PX + 2);
+  BM.side = col(c, 6);
+  lv_obj_set_size(BM.side, lv_pct(100), LV_SIZE_CONTENT);
+  lv_obj_set_flex_grow(box(c), 1);
+  state_lock();
+  bool ok = g_state.klippy == KLIPPY_READY && g_state.job != JOB_PRINTING && g_state.job != JOB_PAUSED && !M.running;
+  state_unlock();
+  static const char *const bt[2] = { "Schrauben einstellen", "Neu vermessen" };
+  static const int kk[2] = { 4, 0 };
+  for (int i = 0; i < 2; i++) {
+    lv_obj_t *k = button(c, bt[i], B_NORMAL, bm_start_cb, (void *)(intptr_t)kk[i]);
+    lv_obj_set_size(k, lv_pct(100), 36);
+    enable(k, ok);
+  }
+  if (!BM.cv) return;
+  mesh_want();
+  if (!BM.busy) lv_timer_create(bm_tick, 100, NULL);
+  BM.busy = true;
+}
+
 static void page_maint(lv_obj_t *p) {
   lv_obj_t *c = scroll_col(p, 6);
   lv_obj_set_height(c, lv_pct(100));
@@ -2541,6 +2944,11 @@ static void page_maint(lv_obj_t *p) {
     lv_obj_set_height(tc, LV_SIZE_CONTENT);
     label(tc, titles[i], &kz_text_12b, C_TINTE);
     label(tc, texts[i], &kz_text_12, C_GED);
+    if (i == 0) {
+      lv_obj_t *mb = button(k, "Karte", B_NORMAL, mesh_open, NULL);
+      lv_obj_set_size(mb, 62, 34);
+      lv_obj_set_style_margin_right(mb, 6, 0);
+    }
     M.cal_btn[i] = button(k, "Starten", B_NORMAL, cal_cb, (void *)(intptr_t)i);
     lv_obj_set_size(M.cal_btn[i], 84, 34);
   }
@@ -2744,6 +3152,10 @@ static lv_obj_t *set_row(lv_obj_t *parent, const char *name) {
   label(c, name, &kz_text_12, C_TINTE);
   return c;
 }
+static void alarm_sw_cb(lv_event_t *e) {
+  g_cfg.alarm = lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED);
+  config_save();
+}
 static void bright_cb(lv_event_t *e) {
   lv_obj_t *s = lv_event_get_target_obj(e);
   g_cfg.brightness = lv_slider_get_value(s);
@@ -2904,6 +3316,13 @@ static void page_settings(lv_obj_t *p) {
   lv_obj_add_event_cb(r, mode_cb, LV_EVENT_CLICKED, NULL);
   E.mode_btn = label(r, "", &kz_mono_10, C_GED);
   lv_obj_add_style(E.mode_btn, &st_chip, 0);
+  r = set_row(c, "Großer Alarm bei Störung und Pause");
+  lv_obj_t *asw = lv_switch_create(r);
+  lv_obj_set_size(asw, 46, 24);
+  lv_obj_set_style_bg_color(asw, C(C_LINIE), 0);
+  lv_obj_set_style_bg_color(asw, C(C_LAUCH), LV_PART_INDICATOR | LV_STATE_CHECKED);
+  if (g_cfg.alarm) lv_obj_add_state(asw, LV_STATE_CHECKED);
+  lv_obj_add_event_cb(asw, alarm_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
   r = set_row(c, "Nachts aus");
   lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(r, night_cb, LV_EVENT_CLICKED, NULL);
@@ -3437,6 +3856,7 @@ static void u1_messages(const state_t *st) {
     cur_exc = st->exc[k];
     char t[260];
     snprintf(t, sizeof t, "%s\n\nCode %04d-%04d-%04d", cur_exc.msg[0] ? cur_exc.msg : "Ohne Beschreibung", cur_exc.id, cur_exc.index, cur_exc.code);
+    if (cur_exc.level > 1) alarm_show(true, "Der U1 meldet ein Problem", cur_exc.msg[0] ? cur_exc.msg : "Ohne Beschreibung");
     confirm_ex(cur_exc.level <= 1 ? "Hinweis vom U1" : "Der U1 meldet ein Problem", t, "Quittieren", B_GO, exc_clear, "Schließen", NULL);
     return;
   }
@@ -3576,6 +3996,7 @@ static void pause_check(const state_t *st) {
     else snprintf(pause_reason, sizeof pause_reason, "Der Drucker hat ohne Angabe pausiert (z. B. durch ein Makro im G-Code). Kopf und Filament prüfen, dann fortsetzen.");
   }
   PZ.phase = 2;
+  alarm_show(false, "Druck pausiert", pause_reason);
   confirm_ex("Druck pausiert", pause_reason, "Fortsetzen", B_GO, pz_resume, "Schließen", NULL);
 }
 
@@ -3674,6 +4095,18 @@ static void fin_open(const state_t *st) {
   fin_fill();
 }
 
+// Klipper fällt mitten im Druck aus (Notabschaltung)
+static void halt_check(const state_t *st) {
+  static bool busy, shown;
+  if (st->klippy == KLIPPY_READY) {
+    shown = false;
+    busy = st->job == JOB_PRINTING || st->job == JOB_PAUSED;
+  } else if ((st->klippy == KLIPPY_SHUTDOWN || st->klippy == KLIPPY_ERROR) && busy && !shown) {
+    shown = true;
+    alarm_show(true, "Drucker angehalten", st->klippy_msg[0] ? st->klippy_msg : "Klipper hat sich mitten im Druck abgeschaltet.");
+  }
+}
+
 // Hinweis, wenn ein Druck endet
 static void print_end_check(const state_t *st) {
   static job_t prev = JOB_IDLE;
@@ -3699,6 +4132,7 @@ static void print_end_check(const state_t *st) {
     notice("Druck abgebrochen", t);
   } else if (st->job == JOB_ERROR) {
     snprintf(t, sizeof t, "„%s“ wurde mit Fehler beendet: %s", name, st->message[0] ? st->message : "keine Angabe");
+    alarm_show(true, "Druck abgebrochen", t);
     notice("Druck mit Fehler beendet", t);
   }
 }
@@ -3725,6 +4159,7 @@ void ui_update(bool force) {
   if (status_box) update_status_box(&st);
 
   take_data();
+  halt_check(&st);
   print_end_check(&st);
   pause_check(&st);
   cal_check(&st);
@@ -3864,6 +4299,7 @@ static void saver_open(void) {
   saver_update(&st);
 }
 static void rest_enter(int mode) {
+  if (OV.kind == 12) ov_close(NULL); // Live-Ansicht nicht im Dunkeln weiterlaufen lassen
   rest = mode;
   if (mode == 2) { // Fortschritt groß, Display gedimmt
     saver_open();
@@ -3892,6 +4328,7 @@ void ui_sleep_tick(void) {
   prev_job = st.job;
   prev_exc = st.nexc;
   if (event && rest) ui_wake();
+  bool alarm = alarm_tick(&st);
   if (rest) {
     if (rest == 2) saver_update(&st);
     if (rest == 3 && !night_now()) ui_wake();
@@ -3902,6 +4339,7 @@ void ui_sleep_tick(void) {
     backlight_set(g_cfg.backlight, g_cfg.brightness);
     last_bl_write = lv_tick_get();
   }
+  if (alarm) return;
   if (M.wait || sc_running()) return; // wartet auf den Menschen: Display anlassen
   uint32_t idle = lv_display_get_inactive_time(NULL);
   if (night_now() && idle > 60000u) return rest_enter(3);
@@ -4073,7 +4511,30 @@ void ui_debug_open(int what) {
     ui_update(true);
     PZ.since = lv_tick_get() - 5000;
     ui_update(true);
-  } else if (what == 30) {
+  } else if (what >= 25 && what <= 27) { // Schichten: live, Lupe, Vorschau einer Datei
+    state_lock();
+    g_state.job = what == 27 ? JOB_IDLE : JOB_PRINTING;
+    g_state.pause_layer = 0;
+    snprintf(g_state.filename, sizeof g_state.filename, "%s", what == 27 ? "" : "Halterung_Werkbank_v3.gcode");
+    state_unlock();
+    gv_sim(142, 0.58f);
+    layers_open("Halterung_Werkbank_v3.gcode");
+    for (int i = 0; i < 25; i++) usleep(60000), lv_timer_handler();
+    if (what == 26) gv_zoom(150, 100);
+    if (what == 27) ly_pick(150);
+    for (int i = 0; i < 12; i++) usleep(60000), lv_timer_handler();
+  } else if (what == 28) { // Bettkarte
+    static mesh_t m = { .ok = true, .name = "default", .nx = 7, .ny = 7 };
+    for (int y = 0; y < 7; y++)
+      for (int x = 0; x < 7; x++) m.z[y][x] = 0.05f * (x - 3) - 0.03f * (y - 3) - 0.012f * ((x - 3) * (x - 3) + (y - 3) * (y - 3)) + 0.02f * ((x * 7 + y * 3) % 5) / 5 + 0.08f;
+    mesh_open(NULL);
+    static mesh_t junk;
+    for (int i = 0; i < 40 && !mesh_take(&junk); i++) usleep(50000);
+    mesh_sim(&m);
+    for (int i = 0; i < 4; i++) usleep(60000), lv_timer_handler();
+  } else if (what == 29) alarm_show(false, "Druck pausiert", "Am Kopf T1 kommt kein Filament mehr an – leer oder gerissen. Filament prüfen, neu einlegen und dann fortsetzen.");
+  else if (what == 31) alarm_show(true, "Drucker angehalten", "MCU 'mcu' shutdown: Timer too close");
+  else if (what == 30) {
     do_screws();
   } else if (what == 21) { // KI-Überwachung in den Einstellungen
     state_lock();
@@ -4120,11 +4581,13 @@ void ui_debug_open(int what) {
     ov_close(NULL);
     dlg_nwait = 0;
     dlg_close(NULL);
+    alarm_close();
     M.running = 0;
     M.wait = NULL;
     ui_wake();
     if (SP) SP->update_ver[0] = 0;
   }
+  if (what != 29 && what != 31) alarm_close(); // auf den Bildern soll der Dialog darunter zu sehen sein
 }
 
 // Ablauf-Test: tut, was ein Mensch am Display täte, und protokolliert die Anzeige

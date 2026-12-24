@@ -46,7 +46,8 @@ build/sim/printdock-screen: $(SIM_OBJ)
 
 shots: build/sim/printdock-screen
 	@rm -rf build/shots docs/bilder && mkdir -p build/shots docs/bilder
-	./build/sim/printdock-screen --config /dev/null --sim build/shots
+	@mkdir -p build/gcodes && python3 tests/make_gcode.py build/gcodes/Halterung_Werkbank_v3.gcode 230
+	PDS_GCODES=build/gcodes ./build/sim/printdock-screen --config /dev/null --sim build/shots
 	python3 scripts/ppm2png.py build/shots docs/bilder
 
 dist: build/u1/printdock-screen

@@ -312,6 +312,8 @@ static int run_sim(const char *dir) {
     { PAGE_MAINT, 19, "70-bettschrauben", 1 }, { PAGE_MAINT, 20, "71-bettschraube-passt", 1 }, { PAGE_SETTINGS, 21, "72-ki-ueberwachung", 1 },
     { PAGE_START, 22, "73-pause-ki", 0 },
     { PAGE_START, 23, "74-pause-planen", 0 }, { PAGE_START, 24, "75-geplante-pause", 0 },
+    { PAGE_START, 25, "76-schichten-live", 0 }, { PAGE_START, 26, "77-schichten-lupe", 0 }, { PAGE_JOBS, 27, "78-schichten-vorschau", 1 },
+    { PAGE_MAINT, 28, "79-bettkarte", 1 }, { PAGE_START, 29, "80-alarm-pause", 0 }, { PAGE_START, 31, "81-alarm-stoerung", 0 },
   };
   for (unsigned i = 0; i < sizeof shots / sizeof *shots; i++) {
     sim_state(shots[i].variant);
