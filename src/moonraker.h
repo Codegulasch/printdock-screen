@@ -12,3 +12,5 @@ void mr_gcode_tag(int tag, const char *fmt, ...);
 void mr_post(const char *path); // z. B. "/printer/print/pause"
 void mr_delete(const char *path); // z. B. "/server/files/gcodes/teil.gcode"
 const char *mr_base(void);        // z. B. "http://127.0.0.1:7125"
+// Adresse des Kamera-Standbilds (leer = keine Kamera); n Zeichen Platz in out
+void mr_cam_url(char *out, int n);

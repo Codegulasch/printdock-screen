@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+- **Pause mit Grund:** Pausiert der Drucker von selbst (Filament leer oder gerissen, verheddert, Makro), erscheint ein Dialog mit dem Grund und „Fortsetzen“; der Grund steht auch auf der Druck-Seite. Ausgewertet werden die Filament-Bewegungssensoren der vier Köpfe und die letzte Meldung in der Klipper-Konsole (das Verheddern meldet der U1 nur dort, nicht als Fehlermeldung).
+- **Kamera am Display:** Knopf „Kamera“ auf der Druck-Seite zeigt das Bild der Druckerkamera, erneuert etwa jede Sekunde.
+- **Farbzuordnung wie das Auge:** Beim Druck vorbereiten wird die Farbe nach CIEDE2000 verglichen statt nach RGB-Abstand; „andere Farbe als im Slicer“ erst ab deutlich sichtbarem Unterschied.
+- **Pressure Advance messen:** neue Karte in Wartung → Kalibrieren, misst jede Düse mit geladenem Filament (`FLOW_CALIBRATE` der U1-Firmware) und speichert den Wert zum Material.
+
 ## 0.4.1
 - Scrollen funktioniert jetzt überall in Listen und Menüs, nicht nur, wenn der Finger auf einem Knopf startet (die Listen waren nicht „klickbar“, LVGL hat das Wischen dann an der Liste vorbeigeleitet).
 

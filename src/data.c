@@ -10,6 +10,7 @@
 #include "config.h"
 #include "http.h"
 #include "src/libs/lodepng/lodepng.h"
+#include "src/libs/tjpgd/tjpgd.h"
 #include "moonraker.h"
 #include "state.h"
 
@@ -22,6 +23,10 @@ static pthread_mutex_t d_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t d_cond = PTHREAD_COND_INITIALIZER;
 static bool want_files, want_hist, want_info, want_pd, want_ji;
 static char ji_path[160];
+static bool want_cam, want_con, con_ready;
+static int cam_w = 448, cam_h = 252;
+static camimg_t *pub_cam;
+static char con_text[200];
 static jobinfo_t *pub_ji;
 static files_t *pub_files;
 static history_t *pub_history;
@@ -63,6 +68,36 @@ void data_want_jobinfo(const char *path) {
   pthread_cond_signal(&d_cond);
   pthread_mutex_unlock(&d_lock);
 }
+void data_want_camera(int max_w, int max_h) {
+  pthread_mutex_lock(&d_lock);
+  cam_w = max_w;
+  cam_h = max_h;
+  want_cam = true;
+  pthread_cond_signal(&d_cond);
+  pthread_mutex_unlock(&d_lock);
+}
+camimg_t *data_take_camera(void) {
+  pthread_mutex_lock(&d_lock);
+  camimg_t *x = pub_cam;
+  pub_cam = NULL;
+  pthread_mutex_unlock(&d_lock);
+  return x;
+}
+void data_free_camera(camimg_t *c) {
+  if (!c) return;
+  if (c->ok) free((void *)c->dsc.data);
+  free(c);
+}
+void data_want_console(void) { kick(&want_con); }
+bool data_take_console(char *out, int n) {
+  pthread_mutex_lock(&d_lock);
+  bool r = con_ready;
+  if (r) snprintf(out, n, "%s", con_text);
+  con_ready = false;
+  pthread_mutex_unlock(&d_lock);
+  return r;
+}
+
 jobinfo_t *data_take_jobinfo(void) {
   pthread_mutex_lock(&d_lock);
   jobinfo_t *x = pub_ji;
@@ -396,6 +431,106 @@ static void load_info(void) {
   pthread_mutex_lock(&d_lock);
   free(pub_info);
   pub_info = d;
+  pthread_mutex_unlock(&d_lock);
+}
+
+// ---------------------------------------------------------------- Kamera: JPEG holen, dekodieren, verkleinern
+
+typedef struct {
+  const uint8_t *src;
+  size_t len, pos;
+  uint8_t *rgb;   // volles Bild RGB888
+  unsigned w;
+} jsrc_t;
+static size_t jd_in(JDEC *jd, uint8_t *buf, size_t n) {
+  jsrc_t *s = jd->device;
+  if (s->pos + n > s->len) n = s->len - s->pos;
+  if (buf) memcpy(buf, s->src + s->pos, n);
+  s->pos += n;
+  return n;
+}
+static int jd_out(JDEC *jd, void *bitmap, JRECT *r) {
+  jsrc_t *s = jd->device;
+  const uint8_t *b = bitmap;
+  unsigned rw = r->right - r->left + 1;
+  for (unsigned y = r->top; y <= r->bottom; y++) memcpy(s->rgb + ((size_t)y * s->w + r->left) * 3, b + (size_t)(y - r->top) * rw * 3, rw * 3);
+  return 1;
+}
+
+static void load_camera(int max_w, int max_h) {
+  camimg_t *c = calloc(1, sizeof *c);
+  char url[512];
+  mr_cam_url(url, sizeof url);
+  if (!url[0]) scpy(c->err, sizeof c->err, "Keine Kamera eingerichtet");
+  else {
+    http_res_t r = http_request("GET", url, NULL, NULL, 4000);
+    if (r.status != 200 || r.len < 100) scpy(c->err, sizeof c->err, "Kamera antwortet nicht");
+    else {
+      JDEC jd;
+      static uint8_t pool[4096 * 2];
+      jsrc_t s = { (const uint8_t *)r.body, r.len, 0, NULL, 0 };
+      if (jd_prepare(&jd, jd_in, pool, sizeof pool, &s) != JDR_OK) scpy(c->err, sizeof c->err, "Kamerabild nicht lesbar (kein Baseline-JPEG)");
+      else {
+        s.w = jd.width;
+        s.rgb = malloc((size_t)jd.width * jd.height * 3);
+        if (!s.rgb || jd_decomp(&jd, jd_out, 0) != JDR_OK) scpy(c->err, sizeof c->err, "Kamerabild nicht lesbar");
+        else {
+          // einpassen (Mittelwert über den Quellbereich)
+          unsigned W = jd.width, H = jd.height;
+          int tw = max_w, th = (int)((float)max_w * H / W);
+          if (th > max_h) th = max_h, tw = (int)((float)max_h * W / H);
+          uint8_t *out = malloc((size_t)tw * th * 4);
+          for (int y = 0; y < th; y++) {
+            unsigned y0 = (unsigned)((uint64_t)y * H / th), y1 = (unsigned)((uint64_t)(y + 1) * H / th);
+            if (y1 <= y0) y1 = y0 + 1;
+            for (int x = 0; x < tw; x++) {
+              unsigned x0 = (unsigned)((uint64_t)x * W / tw), x1 = (unsigned)((uint64_t)(x + 1) * W / tw);
+              if (x1 <= x0) x1 = x0 + 1;
+              unsigned long sr = 0, sg = 0, sb = 0, n = 0;
+              for (unsigned yy = y0; yy < y1 && yy < H; yy += 2)
+                for (unsigned xx = x0; xx < x1 && xx < W; xx += 2) {
+                  const uint8_t *p = s.rgb + ((size_t)yy * W + xx) * 3;
+                  sr += p[0], sg += p[1], sb += p[2], n++;
+                }
+              if (!n) n = 1;
+              uint8_t *o = out + ((size_t)y * tw + x) * 4;
+              o[0] = sr / n, o[1] = sg / n, o[2] = sb / n, o[3] = 255; // tjpgd liefert B,G,R – genau die Byte-Folge von ARGB8888
+            }
+          }
+          c->dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+          c->dsc.header.cf = LV_COLOR_FORMAT_ARGB8888;
+          c->dsc.header.w = tw;
+          c->dsc.header.h = th;
+          c->dsc.header.stride = tw * 4;
+          c->dsc.data_size = (uint32_t)tw * th * 4;
+          c->dsc.data = out;
+          c->ok = true;
+        }
+        free(s.rgb);
+      }
+    }
+    http_free(&r);
+  }
+  pthread_mutex_lock(&d_lock);
+  data_free_camera(pub_cam);
+  pub_cam = c;
+  pthread_mutex_unlock(&d_lock);
+}
+
+// letzte aussagekräftige Zeile aus der Klipper-Konsole (Fehler, Filament, verheddert …)
+static void load_console(void) {
+  char out[200] = "";
+  cJSON *o = mr_get("/server/gcode_store?count=40");
+  cJSON *l = obj(obj(o, "result"), "gcode_store"), *it;
+  cJSON_ArrayForEach(it, l) {
+    const char *m = str(it, "message"), *ty = str(it, "type");
+    if (!m || (ty && strcmp(ty, "response"))) continue;
+    if (!strncmp(m, "!!", 2) || strstr(m, "tangled") || strstr(m, "runout") || strstr(m, "Runout") || strstr(m, "rror")) scpy(out, sizeof out, m);
+  }
+  cJSON_Delete(o);
+  pthread_mutex_lock(&d_lock);
+  scpy(con_text, sizeof con_text, out);
+  con_ready = true;
   pthread_mutex_unlock(&d_lock);
 }
 
@@ -777,18 +912,22 @@ static void *data_main(void *arg) {
   time_t last_pd = 0;
   for (;;) {
     pthread_mutex_lock(&d_lock);
-    if (!want_files && !want_hist && !want_info && !want_pd && !want_ji) {
+    if (!want_files && !want_hist && !want_info && !want_pd && !want_ji && !want_cam && !want_con) {
       struct timespec ts;
       clock_gettime(CLOCK_REALTIME, &ts);
       ts.tv_sec += 2;
       pthread_cond_timedwait(&d_cond, &d_lock, &ts);
     }
-    bool f = want_files, h = want_hist, i = want_info, p = want_pd, ji = want_ji;
+    bool f = want_files, h = want_hist, i = want_info, p = want_pd, ji = want_ji, cam = want_cam, con = want_con;
+    int cw = cam_w, ch = cam_h;
+    want_cam = want_con = false;
     char jp[160];
     scpy(jp, sizeof jp, ji_path);
     want_files = want_hist = want_info = want_pd = want_ji = false;
     pthread_mutex_unlock(&d_lock);
     if (ji) load_jobinfo(jp); // zuerst: darauf wartet jemand
+    if (con) load_console();
+    if (cam) load_camera(cw, ch);
     time_t now = time(NULL);
     if (p || now - last_pd >= 20) {
       last_pd = now;

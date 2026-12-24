@@ -4,7 +4,7 @@
 
 Eigene Bedienoberfläche für das Touch-Display des **Snapmaker U1** – ein **Codegulasch**-Projekt im Design von **Kunststoffzeugs**. Sie ersetzt die Snapmaker-Oberfläche (oder HelixScreen) auf dem Drucker und bekommt später ihre Aufträge, Spulen und Wartungen aus [PrintDock](https://github.com/Codegulasch/printdock).
 
-> **Version 0.4.0** – alles Wichtige der Snapmaker-Oberfläche läuft direkt über den Drucker (Moonraker), auch ohne PrintDock. Mit PrintDock gekoppelt kommen Aufträge, Spulen und Wartung dazu.
+> **Version 0.5.0** – alles Wichtige der Snapmaker-Oberfläche läuft direkt über den Drucker (Moonraker), auch ohne PrintDock. Mit PrintDock gekoppelt kommen Aufträge, Spulen und Wartung dazu.
 
 | Druck | Dateien | PrintDock-Aufträge |
 |---|---|---|
@@ -17,13 +17,15 @@ Eigene Bedienoberfläche für das Touch-Display des **Snapmaker U1** – ein **C
 **Ohne PrintDock (direkt vom Drucker):**
 - **Druck:** Fortschritt, Restzeit und Fertig-Uhrzeit, Schicht, alle vier Düsen und das Bett. Pause, Fortsetzen, Abbrechen. **Anpassen** während des Drucks: Geschwindigkeit, Fluss, Z-Offset (Babystepping), Düse, Bett, Bauteillüfter. Hinweis, wenn ein Druck fertig, abgebrochen oder mit Fehler beendet ist.
 - **Aufträge → Dateien:** alle G-Codes auf dem Drucker mit Vorschaubild, Druckzeit, Filament und Material. Details, **Drucken**, Löschen.
-- **Druck vorbereiten** wie in der Snapmaker-Oberfläche: Die Filamente der Datei (Farbe, Material, Gramm) werden automatisch passenden Werkzeugen zugeordnet (gleiches Material, ähnlichste Farbe), antippen wechselt das Werkzeug, Warnung bei falschem Material oder leerem Werkzeug. Dazu Bett vermessen, Fluss kalibrieren und Zeitraffer. Gestartet wird mit `SDCARD_PRINT_FILE_WITH_PARAMETERS` – genau wie im Original.
+- **Druck vorbereiten** wie in der Snapmaker-Oberfläche: Die Filamente der Datei (Farbe, Material, Gramm) werden automatisch passenden Werkzeugen zugeordnet (gleiches Material, ähnlichste Farbe nach CIEDE2000), antippen wechselt das Werkzeug, Warnung bei falschem Material oder leerem Werkzeug. Dazu Bett vermessen, Fluss kalibrieren und Zeitraffer. Gestartet wird mit `SDCARD_PRINT_FILE_WITH_PARAMETERS` – genau wie im Original.
 - **Meldungen des U1** (z. B. Filament leer, verheddert) als Dialog mit „Quittieren“; nach einem Stromausfall die Frage, ob der Druck fortgesetzt werden soll.
 - **Druck-Einstellungen:** Filament automatisch nachladen (auch andere Farbe), Verheddern erkennen mit Empfindlichkeit, Licht aus und Filament entladen nach Druckende.
 - **Aufträge → Verlauf:** die letzten Drucke mit Ergebnis, Dauer und Filament, **Nochmal drucken**.
 - **Filament:** Slots T0–T3 mit Material, Farbe, Hersteller und Restgewicht (RFID). **Einstellen** (Material, Hersteller, Variante, Farbe), **Laden** und **Entladen** über den Einzug des U1 (mit Anzeige, was er gerade tut), Werkzeug aktivieren.
 - **Steuerung:** Achsen bewegen, Referenzfahrt, Vorheizen, Bauteillüfter, Licht, Motoren aus.
-- **Wartung → Kalibrieren:** Bett vermessen, Düsenversatz (XY, mit Aufforderung zum Abnehmen der Druckplatte), Resonanz (Input Shaping) – mit den Abläufen der U1-Firmware.
+- **Wartung → Kalibrieren:** Bett vermessen, Düsenversatz (XY, mit Aufforderung zum Abnehmen der Druckplatte), Resonanz (Input Shaping) und Pressure Advance je Düse – mit den Abläufen der U1-Firmware.
+- **Pause mit Grund:** Pausiert der Drucker von selbst (Filament leer/gerissen, verheddert), sagt ein Dialog warum – mit „Fortsetzen“.
+- **Kamera:** Knopf „Kamera“ auf der Druck-Seite zeigt das laufend erneuerte Kamerabild.
 - **Statusleiste:** Kamera, WLAN (Farbe nach Signal), Drucker. Antippen zeigt WLAN-Name, Signal, IP-Adresse, Kamera und PrintDock.
 - **Einstellungen:** Helligkeit, Display-Timeout, Geräteinfo (Name, Klipper, Moonraker, Speicher), Snapmaker-Oberfläche (einmalig per Neustart), Drucker neu starten oder herunterfahren.
 

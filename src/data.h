@@ -121,6 +121,20 @@ typedef struct {
 void data_want_jobinfo(const char *path);
 jobinfo_t *data_take_jobinfo(void);
 
+// ---------------------------------------------------------------- Kamera (Standbild, fertig für LVGL)
+typedef struct {
+  lv_image_dsc_t dsc;     // ARGB8888
+  bool ok;
+  char err[80];
+} camimg_t;
+void data_want_camera(int max_w, int max_h);
+camimg_t *data_take_camera(void);
+void data_free_camera(camimg_t *c);
+
+// ---------------------------------------------------------------- Letzte Meldung aus der Klipper-Konsole (z. B. Grund einer Pause)
+void data_want_console(void);
+bool data_take_console(char *out, int n);   // true = neue Antwort da (out kann leer sein)
+
 void data_start(void);
 
 // Anfordern (läuft im Hintergrund, Ergebnis über data_take_*)

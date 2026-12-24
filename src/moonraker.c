@@ -81,6 +81,13 @@ void mr_delete(const char *path) {
 
 const char *mr_base(void) { return g_base; }
 
+static char g_cam_url[512];
+void mr_cam_url(char *out, int n) {
+  state_lock();
+  snprintf(out, n, "%s", g_cam_url);
+  state_unlock();
+}
+
 static void run_item(char *it) {
   char url[4096];
   int tag = 0;
@@ -297,7 +304,8 @@ static void dump_objects(cJSON *status) {
 static const char *QUERY =
   "/printer/objects/query?webhooks&print_stats&virtual_sdcard&display_status&toolhead&fan"
   "&extruder&extruder1&extruder2&extruder3&heater_bed&print_task_config&filament_detect&led%20cavity_led"
-  "&gcode_move&machine_state_manager&filament_feed%20left&filament_feed%20right&exception_manager";
+  "&gcode_move&machine_state_manager&filament_feed%20left&filament_feed%20right&exception_manager"
+  "&filament_motion_sensor%20e0_filament&filament_motion_sensor%20e1_filament&filament_motion_sensor%20e2_filament&filament_motion_sensor%20e3_filament";
 
 static void poll_once(void) {
   char url[512];
@@ -404,6 +412,12 @@ static void poll_once(void) {
   snprintf(g_state.pref_entangle_sen, sizeof g_state.pref_entangle_sen, "%s", sen ? sen : "medium");
   cJSON *eu = obj(tc, "end_unload_filament");
   for (int i = 0; i < PDS_TOOLS; i++) g_state.pref_end_unload[i] = cJSON_IsTrue(cJSON_GetArrayItem(eu, i));
+  for (int t = 0; t < PDS_TOOLS; t++) {
+    char k[40];
+    snprintf(k, sizeof k, "filament_motion_sensor e%d_filament", t);
+    cJSON *ms = obj(st, k);
+    g_state.runout[t] = ms && cJSON_IsTrue(obj(ms, "enabled")) && cJSON_IsFalse(obj(ms, "filament_detected"));
+  }
   g_state.pl_valid = cJSON_IsTrue(obj(obj(st, "virtual_sdcard"), "pl_env_valid"));
   g_state.nexc = 0;
   cJSON *ex, *exl = obj(obj(st, "exception_manager"), "exceptions");
@@ -479,7 +493,8 @@ static void camera_tick(void) {
   cJSON *first = cJSON_IsArray(list) ? cJSON_GetArrayItem(list, 0) : NULL;
   const char *snap = str(first, "snapshot_url");
   if (first) cam = 0;
-  if (snap && *snap) {
+  bool has_snap = snap && *snap;
+  if (has_snap) {
     if (!strncmp(snap, "http://", 7)) snprintf(url, sizeof url, "%s", snap);
     else snprintf(url, sizeof url, "http://127.0.0.1%s%s", snap[0] == '/' ? "" : "/", snap);
     http_res_t s = http_request("GET", url, NULL, NULL, 3000);
@@ -491,6 +506,8 @@ static void camera_tick(void) {
   state_lock();
   if (g_state.camera != cam) g_state.revision++;
   g_state.camera = cam;
+  if (has_snap) snprintf(g_cam_url, sizeof g_cam_url, "%s", url);
+  else g_cam_url[0] = 0;
   state_unlock();
 }
 

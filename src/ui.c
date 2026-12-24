@@ -286,7 +286,7 @@ static void confirm_ex(const char *title, const char *text, const char *ok, btn_
 
 static struct {
   lv_obj_t *root, *body, *foot, *title;
-  int kind; // 1 Anpassen, 2 Datei, 3 Verlauf, 4 PrintDock-Auftrag, 5 Spule wählen
+  int kind; // 1 Anpassen, 2 Datei, 3 Verlauf, 4 PrintDock-Auftrag, 5 Spule wählen, 6 Vorbereiten, 7 Kamera
   int idx;
 } OV;
 static void ov_close(lv_event_t *e) {
@@ -439,7 +439,7 @@ static struct {
   lv_obj_t *t_card[2][5], *t_val[2][5], *t_lbl[2][5], *t_edge[2][5];
   // Problem
   lv_obj_t *prob_title, *prob_text;
-  lv_obj_t *light_busy, *light_idle;
+  lv_obj_t *light_busy, *light_idle, *cam_busy, *cam_idle, *pause_note;
 } S;
 
 static void light_cb(lv_event_t *e) {
@@ -450,11 +450,14 @@ static void light_cb(lv_event_t *e) {
   mr_gcode("%s", on == 1 ? g_cfg.light_off : g_cfg.light_on);
 }
 static bool light_available(const state_t *st) { return st->light != -1 && g_cfg.light_on[0]; }
+static char pause_reason[300];   // Grund der letzten Pause, die nicht vom Display kam
+static uint32_t user_pause_tick; // wann der Nutzer selbst auf Pause getippt hat
 static void pause_cb(lv_event_t *e) {
   (void)e;
   state_lock();
   job_t j = g_state.job;
   state_unlock();
+  if (j != JOB_PAUSED) user_pause_tick = lv_tick_get();
   mr_post(j == JOB_PAUSED ? "/printer/print/resume" : "/printer/print/pause");
   toast(j == JOB_PAUSED ? "Druck wird fortgesetzt …" : "Druck wird pausiert …");
 }
@@ -465,6 +468,54 @@ static void do_cancel(void) {
 static void stop_cb(lv_event_t *e) {
   (void)e;
   confirm("Druck abbrechen?", "Der laufende Druck wird beendet. Das lässt sich nicht rückgängig machen.", "Abbrechen", B_RED, do_cancel);
+}
+
+// ---------------------------------------------------------------- Kamera (Standbild, erneuert sich laufend)
+static struct {
+  camimg_t *img;      // zuletzt gezeigtes Bild (bleibt, bis ein neues kommt)
+  lv_obj_t *obj, *lbl;
+  bool pending;
+  uint32_t req;
+} CAM;
+static void cam_open(lv_event_t *e) {
+  (void)e;
+  lv_obj_t *b = ov_open(7, "Kamera", false);
+  lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  CAM.obj = lv_image_create(b);
+  CAM.lbl = label(b, "Bild wird geladen …", &kz_text_12, C_GED);
+  if (CAM.img && CAM.img->ok) {
+    lv_image_set_src(CAM.obj, &CAM.img->dsc);
+    lv_obj_add_flag(CAM.lbl, LV_OBJ_FLAG_HIDDEN);
+  }
+  CAM.pending = false;
+  CAM.req = 0;
+}
+static void cam_tick(void) {
+  camimg_t *c = data_take_camera();
+  bool open = OV.root && OV.kind == 7;
+  if (c) {
+    CAM.pending = false;
+    if (open && c->ok) {
+      lv_image_set_src(CAM.obj, &c->dsc);
+      lv_obj_add_flag(CAM.lbl, LV_OBJ_FLAG_HIDDEN);
+      data_free_camera(CAM.img);
+      CAM.img = c;
+    } else {
+      if (open) {
+        lv_label_set_text(CAM.lbl, c->err);
+        lv_obj_remove_flag(CAM.lbl, LV_OBJ_FLAG_HIDDEN);
+      }
+      data_free_camera(c);
+    }
+  }
+  if (!open) return;
+  if (CAM.pending && lv_tick_elaps(CAM.req) > 8000) CAM.pending = false;
+  if (!CAM.pending && (!CAM.req || lv_tick_elaps(CAM.req) > 800)) {
+    data_want_camera(456, 256);
+    CAM.pending = true;
+    CAM.req = lv_tick_get();
+  }
 }
 
 // ---------------------------------------------------------------- Druck anpassen (Geschwindigkeit, Fluss, Z-Offset, Temperaturen, Lüfter)
@@ -621,6 +672,10 @@ static void page_start(lv_obj_t *p) {
   lv_obj_set_width(S.bar, lv_pct(100));
   S.layer = label(info, "", &kz_text_12, C_GED);
   temps_row(S.busy, 0);
+  S.pause_note = label(S.busy, "", &kz_text_12, C_SCHINKEN);
+  lv_obj_set_width(S.pause_note, lv_pct(100));
+  lv_label_set_long_mode(S.pause_note, LV_LABEL_LONG_WRAP);
+  lv_obj_add_flag(S.pause_note, LV_OBJ_FLAG_HIDDEN);
   lv_obj_t *sp = box(S.busy);
   lv_obj_set_flex_grow(sp, 1);
   lv_obj_t *br = row(S.busy, 8);
@@ -630,6 +685,8 @@ static void page_start(lv_obj_t *p) {
   lv_obj_set_flex_grow(button(br, "Anpassen", B_NORMAL, tune_open, NULL), 1);
   S.light_busy = button(br, "Licht", B_NORMAL, light_cb, NULL);
   lv_obj_set_flex_grow(S.light_busy, 1);
+  S.cam_busy = button(br, "Kamera", B_NORMAL, cam_open, NULL);
+  lv_obj_set_flex_grow(S.cam_busy, 1);
 
   // Bereit
   S.idle = col(p, 8);
@@ -653,6 +710,8 @@ static void page_start(lv_obj_t *p) {
   lv_obj_set_flex_grow(button(br, "Abkühlen", B_NORMAL, cool_cb, NULL), 1);
   S.light_idle = button(br, "Licht", B_NORMAL, light_cb, NULL);
   lv_obj_set_flex_grow(S.light_idle, 1);
+  S.cam_idle = button(br, "Kamera", B_NORMAL, cam_open, NULL);
+  lv_obj_set_flex_grow(S.cam_idle, 1);
 
   // Problem (Klipper nicht bereit / keine Verbindung)
   S.problem = col(p, 10);
@@ -719,6 +778,8 @@ static void update_start(const state_t *st) {
   bool light = light_available(st);
   show(S.light_busy, light);
   show(S.light_idle, light);
+  show(S.cam_busy, st->camera >= 0);
+  show(S.cam_idle, st->camera >= 0);
   btn_text(S.light_busy, st->light == 1 ? "Licht aus" : "Licht an");
   btn_text(S.light_idle, st->light == 1 ? "Licht aus" : "Licht an");
 
@@ -742,6 +803,8 @@ static void update_start(const state_t *st) {
     lv_label_set_text(S.name, name[0] ? name : "Druck");
     lv_label_set_text(S.ov, st->job == JOB_PAUSED ? "// pausiert" : "// druckt");
     btn_text(S.btn_pause, st->job == JOB_PAUSED ? "Fortsetzen" : "Pause");
+    lv_label_set_text(S.pause_note, pause_reason);
+    show(S.pause_note, st->job == JOB_PAUSED && pause_reason[0]);
     int t = st->active_tool < 0 ? 0 : st->active_tool;
     const slot_t *sl = &st->slot[t];
     if (sl->loaded) snprintf(buf, sizeof buf, "%s%s%s", sl->material, sl->vendor[0] ? " · " : "", sl->vendor);
@@ -1124,9 +1187,48 @@ static struct {
   lv_obj_t *tgt[JI_MAX], *tgt_sw[JI_MAX], *warn[JI_MAX], *start;
 } PR;
 
-static uint32_t rgb_dist(uint32_t a, uint32_t b) {
-  int dr = (int)((a >> 16) & 255) - (int)((b >> 16) & 255), dg = (int)((a >> 8) & 255) - (int)((b >> 8) & 255), db = (int)(a & 255) - (int)(b & 255);
-  return (uint32_t)sqrtf(0.30f * dr * dr + 0.59f * dg * dg + 0.11f * db * db); // Gewichtung nach Helligkeit wie im U1
+// Farbabstand nach CIEDE2000 (wie das Auge Farben unterscheidet): unter 2 kaum sichtbar, über 15 deutlich anders
+static void rgb_to_lab(uint32_t c, float *L, float *A, float *B) {
+  float v[3] = { ((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f };
+  for (int i = 0; i < 3; i++) v[i] = v[i] > 0.04045f ? powf((v[i] + 0.055f) / 1.055f, 2.4f) : v[i] / 12.92f;
+  float x = (v[0] * 0.4124f + v[1] * 0.3576f + v[2] * 0.1805f) / 0.95047f;
+  float y = v[0] * 0.2126f + v[1] * 0.7152f + v[2] * 0.0722f;
+  float z = (v[0] * 0.0193f + v[1] * 0.1192f + v[2] * 0.9505f) / 1.08883f;
+  float f[3] = { x, y, z };
+  for (int i = 0; i < 3; i++) f[i] = f[i] > 0.008856f ? cbrtf(f[i]) : 7.787f * f[i] + 16.f / 116.f;
+  *L = 116 * f[1] - 16;
+  *A = 500 * (f[0] - f[1]);
+  *B = 200 * (f[1] - f[2]);
+}
+static float color_delta(uint32_t c1, uint32_t c2) {
+  float L1, a1, b1, L2, a2, b2;
+  rgb_to_lab(c1, &L1, &a1, &b1);
+  rgb_to_lab(c2, &L2, &a2, &b2);
+  const float PI = 3.14159265f, deg = PI / 180.f;
+  float C1 = hypotf(a1, b1), C2 = hypotf(a2, b2), Cm = (C1 + C2) / 2;
+  float G = 0.5f * (1 - sqrtf(powf(Cm, 7) / (powf(Cm, 7) + powf(25, 7))));
+  float a1p = (1 + G) * a1, a2p = (1 + G) * a2;
+  float C1p = hypotf(a1p, b1), C2p = hypotf(a2p, b2);
+  float h1p = atan2f(b1, a1p), h2p = atan2f(b2, a2p);
+  if (h1p < 0) h1p += 2 * PI;
+  if (h2p < 0) h2p += 2 * PI;
+  float dLp = L2 - L1, dCp = C2p - C1p, dhp = h2p - h1p;
+  if (C1p * C2p == 0) dhp = 0;
+  else if (dhp > PI) dhp -= 2 * PI;
+  else if (dhp < -PI) dhp += 2 * PI;
+  float dHp = 2 * sqrtf(C1p * C2p) * sinf(dhp / 2);
+  float Lm = (L1 + L2) / 2, Cmp = (C1p + C2p) / 2, hmp = h1p + h2p;
+  if (C1p * C2p != 0) {
+    if (fabsf(h1p - h2p) > PI) hmp += hmp < 2 * PI ? 2 * PI : -2 * PI;
+    hmp /= 2;
+  }
+  float T = 1 - 0.17f * cosf(hmp - 30 * deg) + 0.24f * cosf(2 * hmp) + 0.32f * cosf(3 * hmp + 6 * deg) - 0.20f * cosf(4 * hmp - 63 * deg);
+  float Sl = 1 + 0.015f * (Lm - 50) * (Lm - 50) / sqrtf(20 + (Lm - 50) * (Lm - 50));
+  float Sc = 1 + 0.045f * Cmp, Sh = 1 + 0.015f * Cmp * T;
+  float dth = 30 * deg * expf(-powf((hmp / deg - 275) / 25, 2));
+  float Rc = 2 * sqrtf(powf(Cmp, 7) / (powf(Cmp, 7) + powf(25, 7))), Rt = -sinf(2 * dth) * Rc;
+  float tl = dLp / Sl, tc = dCp / Sc, th = dHp / Sh;
+  return sqrtf(tl * tl + tc * tc + th * th + Rt * tc * th);
 }
 static bool type_match(const char *file_type, const slot_t *s) {
   if (!file_type[0] || !s->loaded) return false;
@@ -1146,7 +1248,7 @@ static void prep_automap(const state_t *st) {
     for (int t = 0; t < PDS_TOOLS; t++) {
       const slot_t *s = &st->slot[t];
       if (!s->loaded) continue;
-      uint32_t sc = (type_match(PR.ji->f[i].type, s) ? 0 : 1000) + (taken[t] ? 400 : 0) + (PR.ji->f[i].has_color ? rgb_dist(PR.ji->f[i].color, s->color) : 0);
+      uint32_t sc = (type_match(PR.ji->f[i].type, s) ? 0 : 1000) + (taken[t] ? 400 : 0) + (PR.ji->f[i].has_color ? (uint32_t)(color_delta(PR.ji->f[i].color, s->color) * 4) : 0);
       if (sc < bs) bs = sc, best = t;
     }
     if (best >= 0) {
@@ -1168,7 +1270,7 @@ static void prep_show_row(int i, const state_t *st) {
   uint32_t wc = C_EIGELB;
   if (!s->loaded) snprintf(w, sizeof w, "T%d ist leer – Filament laden oder anderes Werkzeug wählen", t), wc = C_SCHINKEN;
   else if (f->type[0] && !type_match(f->type, s)) snprintf(w, sizeof w, "Material passt nicht: Datei %s, T%d %s", f->type, t, s->material);
-  else if (f->has_color && rgb_dist(f->color, s->color) > 110) snprintf(w, sizeof w, "andere Farbe als im Slicer"), wc = C_GED;
+  else if (f->has_color && color_delta(f->color, s->color) > 15) snprintf(w, sizeof w, "andere Farbe als im Slicer"), wc = C_GED;
   lv_label_set_text(PR.warn[i], w);
   lv_obj_set_style_text_color(PR.warn[i], C(wc), 0);
   show(PR.warn[i], w[0] != 0);
@@ -1665,9 +1767,9 @@ static void page_jobs(lv_obj_t *p) {
 
 // ---------------------------------------------------------------- Seite: Wartung (Kalibrieren und Wartung aus PrintDock)
 
-enum { TAG_MESH = 201, TAG_SHAPER = 203, TAG_XY1 = 211, TAG_XY2 = 212 };
+enum { TAG_MESH = 201, TAG_SHAPER = 203, TAG_PA = 205, TAG_XY1 = 211, TAG_XY2 = 212 };
 static struct {
-  lv_obj_t *state_lbl, *cal_btn[3], *pd_box;
+  lv_obj_t *state_lbl, *cal_btn[4], *pd_box;
   int running; // laufender Ablauf (TAG_…), 0 = keiner
   uint32_t seen_seq;
 } M;
@@ -1693,6 +1795,30 @@ static void do_shaper(void) {
   mr_gcode_tag(TAG_SHAPER, "G28\nSHAPER_CALIBRATE");
   M.running = TAG_SHAPER;
   toast("Resonanzmessung läuft – das wird laut");
+}
+static int pa_tools; // wie viele Düsen gemessen werden
+static void do_pa(void) {
+  // je geladener Düse: Werkzeug wählen (ohne Bewegung), dann die eingebaute Fluss-/PA-Messung des U1
+  char g[600] = "";
+  pa_tools = 0;
+  state_lock();
+  for (int i = 0; i < PDS_TOOLS; i++) {
+    const slot_t *sl = &g_state.slot[i];
+    if (!sl->loaded || !sl->material[0]) continue;
+    size_t l = strlen(g);
+    snprintf(g + l, sizeof g - l, "T%d A0\nFLOW_CALIBRATE FORCE=1\n", i);
+    pa_tools++;
+  }
+  state_unlock();
+  if (!pa_tools) {
+    notice("Pressure Advance", "Keine Düse hat Filament mit eingetragenem Material. Erst Filament laden und das Material am Slot setzen.");
+    return;
+  }
+  size_t l = strlen(g);
+  snprintf(g + l, sizeof g - l, "TURN_OFF_HEATERS");
+  mr_gcode_tag(TAG_PA, "%s", g);
+  M.running = TAG_PA;
+  toast("Pressure Advance wird gemessen …");
 }
 static void do_xy1(void) {
   // Schritt 1 (mit Druckplatte): vorheizen, Referenzfahrt, geladene Düsen reinigen und abkühlen lassen
@@ -1739,6 +1865,8 @@ static void cal_cb(lv_event_t *e) {
     confirm("Bett vermessen?", "Druckplatte auflegen, sie muss sauber und leer sein. Das Bett heizt auf 55 °C, wartet zwei Minuten und wird dann abgetastet. Dauer etwa 10 Minuten.", "Starten", B_GO, do_mesh);
   else if (k == 1)
     confirm("Düsenversatz kalibrieren?", "Zuerst werden alle geladenen Düsen geheizt und gereinigt (Druckplatte bleibt drauf). Danach bittet der Drucker, die Platte abzunehmen, und vermisst die vier Düsen. Dauer etwa 15–20 Minuten.", "Starten", B_GO, do_xy1);
+  else if (k == 3)
+    confirm("Pressure Advance messen?", "Für jede Düse mit geladenem Filament misst der U1 den Druckausgleich (Pressure Advance) und speichert ihn zum Material. Die Düsen heizen dafür auf. Etwa 3–5 Minuten pro Düse.", "Starten", B_GO, do_pa);
   else
     confirm("Resonanz messen?", "Der Druckkopf schwingt in X und Y, das ist laut. Die Werte werden danach gespeichert. Dauer etwa 5 Minuten.", "Starten", B_GO, do_shaper);
 }
@@ -1772,6 +1900,16 @@ static void cal_check(const state_t *st) {
       if (!st->done_ok) {
         snprintf(t, sizeof t, "Der U1 hat den Druck nicht gestartet: %s", st->done_msg[0] ? st->done_msg : "unbekannter Fehler");
         notice("Druck nicht gestartet", t);
+      }
+      return;
+    case TAG_PA:
+      M.running = 0;
+      if (st->done_ok) {
+        snprintf(t, sizeof t, "Fertig – %d %s gemessen, die Werte sind gespeichert.", pa_tools, pa_tools == 1 ? "Düse" : "Düsen");
+        notice("Pressure Advance", t);
+      } else {
+        snprintf(t, sizeof t, "Fehlgeschlagen: %s", st->done_msg[0] ? st->done_msg : "unbekannter Fehler");
+        notice("Pressure Advance", t);
       }
       return;
     case TAG_MESH:
@@ -1858,9 +1996,10 @@ static void page_maint(lv_obj_t *p) {
   label(sc, "Drucker", &kz_text_12, C_TINTE);
   M.state_lbl = label(sc, "", &kz_mono_10, C_LAUCH);
   overline(c, "// kalibrieren");
-  static const char *titles[3] = { "Bett vermessen", "Düsenversatz (XY)", "Resonanz (Input Shaping)" };
-  static const char *texts[3] = { "Höhenkarte der Druckplatte · ca. 10 min", "Vier Düsen zueinander ausrichten · ca. 20 min", "Schwingungen messen und ausgleichen · ca. 5 min" };
-  for (int i = 0; i < 3; i++) {
+  static const char *titles[4] = { "Bett vermessen", "Düsenversatz (XY)", "Resonanz (Input Shaping)", "Pressure Advance (Fluss)" };
+  static const char *texts[4] = { "Höhenkarte der Druckplatte · ca. 10 min", "Vier Düsen zueinander ausrichten · ca. 20 min", "Schwingungen messen und ausgleichen · ca. 5 min",
+                                  "Druckausgleich je geladener Düse · ca. 4 min/Düse" };
+  for (int i = 0; i < 4; i++) {
     lv_obj_t *k = card(c);
     lv_obj_set_size(k, lv_pct(100), 52);
     lv_obj_set_style_pad_hor(k, 10, 0);
@@ -1883,7 +2022,7 @@ static void page_maint(lv_obj_t *p) {
 static void update_maint(const state_t *st) {
   lv_label_set_text(M.state_lbl, machine_text(st->main_state, st->action_code));
   bool ok = st->klippy == KLIPPY_READY && st->job != JOB_PRINTING && st->job != JOB_PAUSED && !M.running;
-  for (int i = 0; i < 3; i++) enable(M.cal_btn[i], ok);
+  for (int i = 0; i < 4; i++) enable(M.cal_btn[i], ok);
 }
 
 // ---------------------------------------------------------------- Seite: Steuerung
@@ -2675,8 +2814,63 @@ static void take_data(void) {
     }
     free(old);
   }
+  cam_tick();
   char msg[120];
   if (data_pd_message(msg, sizeof msg)) toast(msg);
+}
+
+// Pause, die nicht vom Display kam (Filament gerissen/leer, verheddert, Makro): Grund suchen und anzeigen
+static struct {
+  int phase;          // 0 nichts, 1 warte auf Konsole, 2 Dialog gezeigt
+  uint32_t since;
+} PZ;
+static void pz_resume(void) {
+  mr_post("/printer/print/resume");
+  toast("Druck wird fortgesetzt …");
+}
+static void pause_check(const state_t *st) {
+  static job_t prev = JOB_IDLE;
+  if (st->job != JOB_PAUSED) {
+    PZ.phase = 0;
+    pause_reason[0] = 0;
+    prev = st->job;
+    return;
+  }
+  if (prev == JOB_PRINTING) { // gerade pausiert
+    prev = st->job;
+    if (lv_tick_elaps(user_pause_tick) < 8000 && user_pause_tick) return; // selbst pausiert
+    PZ.phase = 1;
+    PZ.since = lv_tick_get();
+    data_want_console();
+    return;
+  }
+  prev = st->job;
+  if (PZ.phase != 1) return;
+  char con[200];
+  bool got = data_take_console(con, sizeof con);
+  if (!got && lv_tick_elaps(PZ.since) < 4000) return;
+  if (st->nexc > 0) { // der U1 hat eine eigene Meldung – die zeigt u1_messages()
+    PZ.phase = 2;
+    return;
+  }
+  int t = st->active_tool;
+  if (t >= 0 && t < PDS_TOOLS && st->runout[t])
+    snprintf(pause_reason, sizeof pause_reason, "Am Kopf T%d kommt kein Filament mehr an – leer oder gerissen. Filament prüfen, neu einlegen und dann fortsetzen.", t);
+  else if (got && strstr(con, "tangled"))
+    snprintf(pause_reason, sizeof pause_reason, "Das Filament hat sich verheddert oder hängt fest. Spule und Zuführung prüfen, dann fortsetzen.");
+  else if (got && (strstr(con, "runout") || strstr(con, "Runout")))
+    snprintf(pause_reason, sizeof pause_reason, "Filament ist leer oder gerissen. Neu einlegen und dann fortsetzen.");
+  else {
+    int found = -1;
+    for (int i = 0; i < PDS_TOOLS; i++)
+      if (st->runout[i]) found = i;
+    if (found >= 0) snprintf(pause_reason, sizeof pause_reason, "Am Kopf T%d kommt kein Filament mehr an – leer oder gerissen. Filament prüfen, dann fortsetzen.", found);
+    else if (got && con[0]) snprintf(pause_reason, sizeof pause_reason, "Meldung vom Drucker: %s", con[0] == '!' && con[1] == '!' ? con + 3 : con);
+    else if (st->message[0]) snprintf(pause_reason, sizeof pause_reason, "Meldung vom Drucker: %s", st->message);
+    else snprintf(pause_reason, sizeof pause_reason, "Der Drucker hat ohne Angabe pausiert (z. B. durch ein Makro im G-Code). Kopf und Filament prüfen, dann fortsetzen.");
+  }
+  PZ.phase = 2;
+  confirm_ex("Druck pausiert", pause_reason, "Fortsetzen", B_GO, pz_resume, "Schließen", NULL);
 }
 
 // Hinweis, wenn ein Druck endet
@@ -2732,6 +2926,7 @@ void ui_update(bool force) {
 
   take_data();
   print_end_check(&st);
+  pause_check(&st);
   cal_check(&st);
   if (OV.root && OV.kind == 1) tu_show(&st);
   if (OV.root && OV.kind == 6) prep_refresh();
@@ -2812,6 +3007,51 @@ void ui_debug_open(int what) {
     g_state.exc[0] = (exc_t){ 523, 1, 4, 2, "Filament an T1 verheddert. Spule prüfen, Filament freilegen und den Druck fortsetzen." };
     state_unlock();
     ui_update(true);
+  }
+  else if (what == 8) { // Pause durch gerissenes Filament
+    state_lock();
+    g_state.job = JOB_PRINTING;
+    g_state.nexc = 0;
+    state_unlock();
+    ui_update(true);
+    state_lock();
+    g_state.job = JOB_PAUSED;
+    g_state.active_tool = 1;
+    g_state.runout[1] = true;
+    g_state.revision++;
+    state_unlock();
+    user_pause_tick = 0;
+    ui_update(true);
+    PZ.since = lv_tick_get() - 5000;
+    state_lock();
+    g_state.revision++;
+    state_unlock();
+    ui_update(true);
+  } else if (what == 9) { // Kamera mit Testbild
+    camimg_t *c = calloc(1, sizeof *c);
+    int w = 456, h = 256;
+    uint8_t *px = malloc((size_t)w * h * 4);
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++) {
+        uint8_t *o = px + ((size_t)y * w + x) * 4;
+        int bed = y > 150, part = x > 170 && x < 290 && y > 95 && y < 175;
+        int r = bed ? 40 + (x + y) % 7 : 70 + y / 6, g = bed ? 44 : 74 + y / 6, bl = bed ? 52 : 82 + y / 5;
+        if (part) r = 230, g = 120 - (y - 95), bl = 30;
+        o[0] = bl, o[1] = g, o[2] = r, o[3] = 255;
+      }
+    c->dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+    c->dsc.header.cf = LV_COLOR_FORMAT_ARGB8888;
+    c->dsc.header.w = w;
+    c->dsc.header.h = h;
+    c->dsc.header.stride = w * 4;
+    c->dsc.data_size = (uint32_t)w * h * 4;
+    c->dsc.data = px;
+    c->ok = true;
+    data_free_camera(CAM.img);
+    CAM.img = c;
+    cam_open(NULL);
+    CAM.pending = true;
+    CAM.req = lv_tick_get();
   }
   else if (what == 5) {
     F.sel = 1;
