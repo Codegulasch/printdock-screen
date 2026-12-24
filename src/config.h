@@ -12,7 +12,9 @@ typedef struct {
   char backlight[128];   // /sys/class/backlight/backlight
   int rotation;          // 0, 90, 180, 270
   int brightness;        // 10..255
-  int sleep_min;         // 0 = nie
+  int sleep_min;         // Ruhe nach … Minuten ohne Berührung, 0 = nie
+  int sleep_mode;        // 0 dunkler, 1 Fortschritt groß (Schoner), 2 ganz aus
+  int night_from, night_to; // nachts Display aus (Stunden), -1 = aus
   char light_on[96];     // G-Code für Licht an (leer = Knopf ausblenden)
   char light_off[96];
   int preheat_pla[2];    // Düse, Bett

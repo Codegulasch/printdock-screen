@@ -4,7 +4,7 @@
 
 A custom touchscreen UI for the **Snapmaker U1** – a **Codegulasch** project in the **Kunststoffzeugs** design. It replaces the Snapmaker UI (or HelixScreen) on the printer and will later get its jobs, spools and maintenance from [PrintDock](https://github.com/Codegulasch/printdock).
 
-> **Version 0.5.0** – the essentials of the Snapmaker UI work straight from the printer (Moonraker), even without PrintDock. Paired with PrintDock you also get jobs, spools and maintenance. The UI is in German for now.
+> **Version 0.6.0** – the essentials of the Snapmaker UI work straight from the printer (Moonraker), even without PrintDock. Paired with PrintDock you also get jobs, spools and maintenance. The UI is in German for now.
 
 | Print | Files | PrintDock jobs |
 |---|---|---|
@@ -23,6 +23,10 @@ Details:
 - **Print:** progress, time left and finish time, layer, all four nozzles and the bed. Pause, resume, cancel (with confirmation). When idle: preheat PLA/PETG, cool down.
 - **Filament:** slots T0–T3 with material, colour, vendor and – if the RFID tag provides it – remaining weight. **Set filament** (material, vendor, variant, colour – like the Snapmaker UI, stored in the printer), switch tools. Locked for official Snapmaker-tagged spools and while printing.
 - **Controls:** jog axes (0.1 / 1 / 10 / 50 mm), home, preheat, part fan, motors off. Locked while printing.
+- **Print finished:** card with picture, time and filament used; "plate is clear" and "start next" go straight to PrintDock.
+- **Skip a part:** tap a failed part of the running print to exclude it.
+- **Rest and night:** dim, big progress screensaver or off; off at night; the first touch only wakes.
+- **Update via PrintDock:** upload the package to PrintDock, install it on the display – no SSH needed.
 - **Pause with a reason:** if the printer pauses on its own (filament empty/broken, tangled), a dialog says why, with "Resume".
 - **Camera:** a "Kamera" button on the print page shows the live-refreshed camera picture.
 - **Colour matching** at print start uses CIEDE2000; **Pressure Advance** calibration per nozzle in Maintenance.

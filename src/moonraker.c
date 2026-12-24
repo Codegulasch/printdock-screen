@@ -302,13 +302,13 @@ static void dump_objects(cJSON *status) {
 }
 
 static const char *QUERY =
-  "/printer/objects/query?webhooks&print_stats&virtual_sdcard&display_status&toolhead&fan"
+  "/printer/objects/query?webhooks&exclude_object&print_stats&virtual_sdcard&display_status&toolhead&fan"
   "&extruder&extruder1&extruder2&extruder3&heater_bed&print_task_config&filament_detect&led%20cavity_led"
   "&gcode_move&machine_state_manager&filament_feed%20left&filament_feed%20right&exception_manager"
   "&filament_motion_sensor%20e0_filament&filament_motion_sensor%20e1_filament&filament_motion_sensor%20e2_filament&filament_motion_sensor%20e3_filament";
 
 static void poll_once(void) {
-  char url[512];
+  char url[1024];
   snprintf(url, sizeof url, "%s%s", g_base, QUERY);
   http_res_t r = http_request("GET", url, NULL, NULL, 3000);
   cJSON *o = r.status == 200 ? cJSON_Parse(r.body) : NULL;
@@ -417,6 +417,38 @@ static void poll_once(void) {
     snprintf(k, sizeof k, "filament_motion_sensor e%d_filament", t);
     cJSON *ms = obj(st, k);
     g_state.runout[t] = ms && cJSON_IsTrue(obj(ms, "enabled")) && cJSON_IsFalse(obj(ms, "filament_detected"));
+  }
+  {
+    cJSON *eo = obj(st, "exclude_object"), *it, *pt;
+    g_state.nobj = 0;
+    snprintf(g_state.cur_obj, sizeof g_state.cur_obj, "%s", str(eo, "current_object") ? str(eo, "current_object") : "");
+    cJSON_ArrayForEach(it, obj(eo, "objects")) {
+      if (g_state.nobj >= (int)(sizeof g_state.obj / sizeof *g_state.obj)) break;
+      const char *nm = str(it, "name");
+      if (!nm) continue;
+      int k = g_state.nobj++;
+      memset(&g_state.obj[k], 0, sizeof g_state.obj[k]);
+      snprintf(g_state.obj[k].name, sizeof g_state.obj[k].name, "%s", nm);
+      cJSON *c = obj(it, "center");
+      if (cJSON_GetArraySize(c) >= 2) {
+        g_state.obj[k].cx = (float)cJSON_GetArrayItem(c, 0)->valuedouble;
+        g_state.obj[k].cy = (float)cJSON_GetArrayItem(c, 1)->valuedouble;
+      }
+      bool first = true;
+      cJSON_ArrayForEach(pt, obj(it, "polygon")) {
+        if (cJSON_GetArraySize(pt) < 2) continue;
+        float x = (float)cJSON_GetArrayItem(pt, 0)->valuedouble, y = (float)cJSON_GetArrayItem(pt, 1)->valuedouble;
+        if (first || x < g_state.obj[k].x0) g_state.obj[k].x0 = x;
+        if (first || x > g_state.obj[k].x1) g_state.obj[k].x1 = x;
+        if (first || y < g_state.obj[k].y0) g_state.obj[k].y0 = y;
+        if (first || y > g_state.obj[k].y1) g_state.obj[k].y1 = y;
+        first = false;
+      }
+      g_state.obj[k].has_box = !first;
+      cJSON *ex;
+      cJSON_ArrayForEach(ex, obj(eo, "excluded_objects"))
+        if (cJSON_IsString(ex) && !strcmp(ex->valuestring, nm)) g_state.obj[k].excluded = true;
+    }
   }
   g_state.pl_valid = cJSON_IsTrue(obj(obj(st, "virtual_sdcard"), "pl_env_valid"));
   g_state.nexc = 0;

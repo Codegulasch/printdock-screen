@@ -22,6 +22,9 @@ void config_defaults(void) {
   g_cfg.rotation = 0;
   g_cfg.brightness = 200;
   g_cfg.sleep_min = 10;
+  g_cfg.sleep_mode = 1;
+  g_cfg.night_from = -1;
+  g_cfg.night_to = -1;
   scpy(g_cfg.light_on, sizeof g_cfg.light_on, "SET_LED LED=cavity_led WHITE=1");
   scpy(g_cfg.light_off, sizeof g_cfg.light_off, "SET_LED LED=cavity_led WHITE=0");
   g_cfg.preheat_pla[0] = 210; g_cfg.preheat_pla[1] = 60;
@@ -73,6 +76,10 @@ bool config_load(const char *path) {
   jint(o, "rotation", &g_cfg.rotation);
   jint(o, "brightness", &g_cfg.brightness);
   jint(o, "sleep_min", &g_cfg.sleep_min);
+  jint(o, "sleep_mode", &g_cfg.sleep_mode);
+  jint(o, "night_from", &g_cfg.night_from);
+  jint(o, "night_to", &g_cfg.night_to);
+  if (g_cfg.sleep_mode < 0 || g_cfg.sleep_mode > 2) g_cfg.sleep_mode = 1;
   jstr_ne(o, "light_on", g_cfg.light_on, sizeof g_cfg.light_on);
   jstr_ne(o, "light_off", g_cfg.light_off, sizeof g_cfg.light_off);
   jpair(o, "preheat_pla", g_cfg.preheat_pla);
@@ -98,6 +105,9 @@ bool config_save(void) {
   cJSON_AddNumberToObject(o, "rotation", g_cfg.rotation);
   cJSON_AddNumberToObject(o, "brightness", g_cfg.brightness);
   cJSON_AddNumberToObject(o, "sleep_min", g_cfg.sleep_min);
+  cJSON_AddNumberToObject(o, "sleep_mode", g_cfg.sleep_mode);
+  cJSON_AddNumberToObject(o, "night_from", g_cfg.night_from);
+  cJSON_AddNumberToObject(o, "night_to", g_cfg.night_to);
   cJSON_AddStringToObject(o, "light_on", g_cfg.light_on);
   cJSON_AddStringToObject(o, "light_off", g_cfg.light_off);
   int pla[2] = { g_cfg.preheat_pla[0], g_cfg.preheat_pla[1] }, petg[2] = { g_cfg.preheat_petg[0], g_cfg.preheat_petg[1] };

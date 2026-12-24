@@ -286,7 +286,7 @@ static void confirm_ex(const char *title, const char *text, const char *ok, btn_
 
 static struct {
   lv_obj_t *root, *body, *foot, *title;
-  int kind; // 1 Anpassen, 2 Datei, 3 Verlauf, 4 PrintDock-Auftrag, 5 Spule wählen, 6 Vorbereiten, 7 Kamera
+  int kind; // 1 Anpassen, 2 Datei, 3 Verlauf, 4 PrintDock-Auftrag, 5 Spule wählen, 6 Vorbereiten, 7 Kamera, 8 Druck fertig, 9 Objekte
   int idx;
 } OV;
 static void ov_close(lv_event_t *e) {
@@ -574,10 +574,140 @@ static void tu_cb(lv_event_t *e) {
   TU.touched[i] = lv_tick_get();
   tu_show(&st);
 }
+// ---------------------------------------------------------------- Teile überspringen (Klipper EXCLUDE_OBJECT)
+#define OB_BED 270.0f   // Druckfläche des U1 in mm
+#define OB_MAP 200      // Kantenlänge der Draufsicht in Pixeln
+static struct {
+  lv_obj_t *rect[24], *item[24], *tag[24];
+  int n;
+  char pending[48];
+} OB;
+static void ob_do(void) {
+  if (!OB.pending[0]) return;
+  if (strchr(OB.pending, ' ')) mr_gcode("EXCLUDE_OBJECT NAME=\"%s\"", OB.pending);
+  else mr_gcode("EXCLUDE_OBJECT NAME=%s", OB.pending);
+  toast("Teil wird übersprungen");
+}
+static void ob_short(const char *name, char *out, int n) {
+  // Slicer-Namen kürzen: „Gehaeuse.stl_id_0_copy_0“ → „Gehaeuse“
+  snprintf(out, n, "%s", name);
+  char *p = strstr(out, ".stl");
+  if (!p) p = strstr(out, ".3mf");
+  if (!p) p = strstr(out, "_id_");
+  if (p && p > out) *p = 0;
+  for (char *q = out; *q; q++)
+    if (*q == '_') *q = ' ';
+}
+static void ob_pick(lv_event_t *e) {
+  int i = (int)(intptr_t)lv_event_get_user_data(e);
+  state_lock();
+  bool ok = i < g_state.nobj && !g_state.obj[i].excluded;
+  char name[48], nice[64];
+  if (ok) snprintf(name, sizeof name, "%s", g_state.obj[i].name);
+  int left = 0;
+  for (int k = 0; k < g_state.nobj; k++) left += !g_state.obj[k].excluded;
+  state_unlock();
+  if (!ok) return;
+  if (left <= 1) {
+    notice("Letztes Teil", "Das ist das letzte Teil im Druck. Um es nicht zu drucken, den Druck stoppen.");
+    return;
+  }
+  snprintf(OB.pending, sizeof OB.pending, "%s", name);
+  ob_short(name, nice, sizeof nice);
+  char t[200];
+  snprintf(t, sizeof t, "„%s“ wird ab jetzt nicht mehr gedruckt. Das lässt sich nicht rückgängig machen; die anderen Teile laufen weiter.", nice);
+  confirm("Teil überspringen?", t, "Überspringen", B_RED, ob_do);
+}
+static void ob_show(const state_t *st) {
+  if (!(OV.root && OV.kind == 9)) return;
+  for (int i = 0; i < OB.n && i < st->nobj; i++) {
+    bool ex = st->obj[i].excluded, cur = !ex && !strcmp(st->cur_obj, st->obj[i].name);
+    uint32_t c = ex ? C_LINIE : cur ? C_LAUCH : C_EIGELB;
+    if (OB.rect[i]) {
+      lv_obj_set_style_bg_color(OB.rect[i], C(c), 0);
+      lv_obj_set_style_bg_opa(OB.rect[i], ex ? LV_OPA_40 : LV_OPA_80, 0);
+    }
+    lv_label_set_text(OB.tag[i], ex ? "übersprungen" : cur ? "druckt gerade" : "");
+    lv_obj_set_style_opa(OB.item[i], ex ? LV_OPA_50 : LV_OPA_COVER, 0);
+  }
+}
+static void objects_open(lv_event_t *e) {
+  (void)e;
+  state_t st;
+  state_lock();
+  memcpy(&st, &g_state, sizeof st);
+  state_unlock();
+  lv_obj_t *b = ov_open(9, "Teil überspringen", false);
+  memset(&OB, 0, sizeof OB);
+  lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
+  lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
+  // Draufsicht der Druckplatte
+  lv_obj_t *map = card(b);
+  lv_obj_set_size(map, OB_MAP + 4, OB_MAP + 4);
+  lv_obj_set_style_pad_all(map, 0, 0);
+  lv_obj_remove_flag(map, LV_OBJ_FLAG_SCROLLABLE);
+  float sc = OB_MAP / OB_BED;
+  // rechts: Liste
+  lv_obj_t *list = col(b, 4);
+  lv_obj_set_flex_grow(list, 1);
+  lv_obj_set_height(list, lv_pct(100));
+  lv_obj_add_flag(list, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_scroll_dir(list, LV_DIR_VER);
+  OB.n = st.nobj;
+  for (int i = 0; i < st.nobj; i++) {
+    float x0 = st.obj[i].has_box ? st.obj[i].x0 : st.obj[i].cx - 5, x1 = st.obj[i].has_box ? st.obj[i].x1 : st.obj[i].cx + 5;
+    float y0 = st.obj[i].has_box ? st.obj[i].y0 : st.obj[i].cy - 5, y1 = st.obj[i].has_box ? st.obj[i].y1 : st.obj[i].cy + 5;
+    int px = (int)(x0 * sc), py = (int)((OB_BED - y1) * sc), w = (int)((x1 - x0) * sc), h = (int)((y1 - y0) * sc);
+    if (w < 12) px -= (12 - w) / 2, w = 12;
+    if (h < 12) py -= (12 - h) / 2, h = 12;
+    lv_obj_t *rc = box(map);
+    lv_obj_set_pos(rc, px + 2, py + 2);
+    lv_obj_set_size(rc, w, h);
+    lv_obj_set_style_radius(rc, 3, 0);
+    lv_obj_set_style_border_color(rc, C(C_TINTE), 0);
+    lv_obj_set_style_border_width(rc, 1, 0);
+    lv_obj_set_ext_click_area(rc, 6);
+    lv_obj_add_flag(rc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(rc, ob_pick, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    OB.rect[i] = rc;
+    char nm[64], num[8];
+    ob_short(st.obj[i].name, nm, sizeof nm);
+    snprintf(num, sizeof num, "%d", i + 1);
+    lv_obj_t *nl = label(rc, num, &kz_mono_10, C_TINTE);
+    lv_obj_center(nl);
+    lv_obj_t *it = card(list);
+    lv_obj_set_size(it, lv_pct(100), 40);
+    lv_obj_set_style_pad_hor(it, 8, 0);
+    lv_obj_set_flex_flow(it, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(it, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(it, 6, 0);
+    lv_obj_add_flag(it, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(it, ob_pick, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    char t[72];
+    snprintf(t, sizeof t, "%d  %s", i + 1, nm);
+    lv_obj_t *l = label(it, t, &kz_text_12b, C_TINTE);
+    lv_obj_set_flex_grow(l, 1);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+    OB.tag[i] = label(it, "", &kz_mono_10, C_GED);
+    OB.item[i] = it;
+  }
+  ob_show(&st);
+}
+
 static void tune_open(lv_event_t *e) {
   (void)e;
   lv_obj_t *b = ov_open(1, "Druck anpassen", false);
   memset(&TU, 0, sizeof TU);
+  state_lock();
+  int nobj = g_state.nobj, nleft = 0;
+  for (int k = 0; k < g_state.nobj; k++) nleft += !g_state.obj[k].excluded;
+  state_unlock();
+  if (nobj > 1) {
+    char t[64];
+    snprintf(t, sizeof t, "Teil überspringen  ·  %d von %d Teilen aktiv", nleft, nobj);
+    lv_obj_t *ob = button(b, t, B_NORMAL, objects_open, NULL);
+    lv_obj_set_size(ob, lv_pct(100), 40);
+  }
   for (int i = 0; i < TU_N; i++) {
     lv_obj_t *c = card(b);
     lv_obj_set_size(c, lv_pct(100), 44);
@@ -2142,7 +2272,7 @@ static void update_control(const state_t *st) {
 // ---------------------------------------------------------------- Seite: Einstellungen
 
 static struct {
-  lv_obj_t *mr_val, *slider, *sleep_btn, *pd_val, *info_val[4], *sys_btn[2];
+  lv_obj_t *mr_val, *slider, *sleep_btn, *mode_btn, *night_btn, *pd_val, *info_val[4], *sys_btn[2], *upd_row, *upd_val;
   lv_obj_t *pref_sw[5], *sen_btn;
   uint32_t pref_touched;
 } E;
@@ -2198,6 +2328,31 @@ static void sleep_text(void) {
   else snprintf(b, sizeof b, "%d min", g_cfg.sleep_min);
   lv_label_set_text(E.sleep_btn, b);
 }
+static const char *mode_names[3] = { "dunkler", "Fortschritt groß", "aus" };
+static const int night_steps[][2] = { { -1, -1 }, { 22, 6 }, { 23, 7 }, { 0, 6 }, { 21, 6 } };
+static void mode_text(void) {
+  lv_label_set_text(E.mode_btn, mode_names[g_cfg.sleep_mode]);
+  char b[24];
+  if (g_cfg.night_from < 0) snprintf(b, sizeof b, "nie");
+  else snprintf(b, sizeof b, "%d – %d Uhr", g_cfg.night_from, g_cfg.night_to);
+  lv_label_set_text(E.night_btn, b);
+}
+static void mode_cb(lv_event_t *e) {
+  (void)e;
+  g_cfg.sleep_mode = (g_cfg.sleep_mode + 1) % 3;
+  mode_text();
+  config_save();
+}
+static void night_cb(lv_event_t *e) {
+  (void)e;
+  int n = sizeof night_steps / sizeof *night_steps, i = 0;
+  while (i < n && night_steps[i][0] != g_cfg.night_from) i++;
+  i = (i + 1) % n;
+  g_cfg.night_from = night_steps[i][0];
+  g_cfg.night_to = night_steps[i][1];
+  mode_text();
+  config_save();
+}
 static void sleep_cb(lv_event_t *e) {
   (void)e;
   int n = sizeof sleep_steps / sizeof *sleep_steps, i = 0;
@@ -2228,11 +2383,63 @@ static void shutdown_cb(lv_event_t *e) {
   confirm("Herunterfahren?", "Der U1 fährt herunter. Danach kann er am Schalter ausgeschaltet werden.", "Herunterfahren", B_RED, do_shutdown);
 }
 
+// ---------------------------------------------------------------- Update über PrintDock
+static void do_update(void) {
+  data_pd_update();
+  toast("Neue Version wird geladen …");
+}
+static void upd_cb(lv_event_t *e) {
+  (void)e;
+  if (!SP || !SP->update_ver[0]) return;
+  char t[260];
+  state_lock();
+  bool busy = g_state.job == JOB_PRINTING || g_state.job == JOB_PAUSED;
+  state_unlock();
+  snprintf(t, sizeof t, "PrintDock hält PrintDock Screen %s bereit (installiert: %s). Laden, einspielen und die Oberfläche neu starten?%s", SP->update_ver, PDS_VERSION,
+           busy ? " Der laufende Druck geht dabei normal weiter." : "");
+  confirm("Update installieren?", t, "Installieren", B_GO, do_update);
+}
+static void update_tick(void) {
+  static int prev;
+  static char announced[24];
+  char m[160];
+  int stt = data_update_state(m, sizeof m);
+  if (stt != prev) {
+    prev = stt;
+    if (stt == 2) {
+      toast(m);
+      exit_code = 11; // lmd startet die neue Version
+    } else if (stt == -1)
+      notice("Update fehlgeschlagen", m);
+  }
+  bool have = SP && SP->update_ver[0];
+  if (E.upd_row) {
+    show(E.upd_row, have);
+    if (have) {
+      char b[48];
+      snprintf(b, sizeof b, stt == 1 ? "läuft …" : "%s installieren", SP->update_ver);
+      lv_label_set_text(E.upd_val, b);
+    }
+  }
+  if (have && strcmp(announced, SP->update_ver)) {
+    snprintf(announced, sizeof announced, "%s", SP->update_ver);
+    snprintf(m, sizeof m, "PrintDock Screen %s ist bereit – Einstellungen", SP->update_ver);
+    toast(m);
+  }
+}
+
 static void page_settings(lv_obj_t *p) {
   lv_obj_t *c = scroll_col(p, 6);
   lv_obj_set_height(c, lv_pct(100));
   lv_obj_t *r = set_row(c, "PrintDock");
   E.pd_val = label(r, "", &kz_mono_10, C_GED);
+  E.upd_row = set_row(c, "Neue Version");
+  lv_obj_add_flag(E.upd_row, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_event_cb(E.upd_row, upd_cb, LV_EVENT_CLICKED, NULL);
+  E.upd_val = label(E.upd_row, "", &kz_mono_10, C_FLAECHE);
+  lv_obj_add_style(E.upd_val, &st_chip, 0);
+  lv_obj_set_style_bg_color(E.upd_val, C(C_LAUCH), 0);
+  lv_obj_set_style_text_color(E.upd_val, C(C_FLAECHE), 0);
   r = set_row(c, "Moonraker");
   E.mr_val = label(r, "", &kz_mono_10, C_GED);
   r = set_row(c, "Helligkeit");
@@ -2258,12 +2465,23 @@ static void page_settings(lv_obj_t *p) {
   lv_slider_set_value(E.slider, g_cfg.brightness, LV_ANIM_OFF);
   lv_obj_add_event_cb(E.slider, bright_cb, LV_EVENT_VALUE_CHANGED, NULL);
   lv_obj_add_event_cb(E.slider, bright_cb, LV_EVENT_RELEASED, NULL);
-  r = set_row(c, "Display aus nach");
+  r = set_row(c, "Ruhe nach");
   lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(r, sleep_cb, LV_EVENT_CLICKED, NULL);
   E.sleep_btn = label(r, "", &kz_mono_10, C_GED);
   lv_obj_add_style(E.sleep_btn, &st_chip, 0);
   sleep_text();
+  r = set_row(c, "In Ruhe ist das Display");
+  lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(r, mode_cb, LV_EVENT_CLICKED, NULL);
+  E.mode_btn = label(r, "", &kz_mono_10, C_GED);
+  lv_obj_add_style(E.mode_btn, &st_chip, 0);
+  r = set_row(c, "Nachts aus");
+  lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(r, night_cb, LV_EVENT_CLICKED, NULL);
+  E.night_btn = label(r, "", &kz_mono_10, C_GED);
+  lv_obj_add_style(E.night_btn, &st_chip, 0);
+  mode_text();
   static const char *info_names[4] = { "Name im Netz", "Klipper", "Moonraker-Version", "Speicher frei" };
   for (int i = 0; i < 4; i++) {
     r = set_row(c, info_names[i]);
@@ -2760,9 +2978,13 @@ static void u1_messages(const state_t *st) {
   }
 }
 
+static void fin_fill(void);
+static void update_tick(void);
+
 // Neue Stände aus dem Hintergrund übernehmen
 static void take_data(void) {
-  bool detail_open = OV.root && (OV.kind == 2 || OV.kind == 3); // Bilder der Detailansicht nicht wegnehmen
+  update_tick();
+  bool detail_open = OV.root && (OV.kind == 2 || OV.kind == 3 || OV.kind == 8); // Bilder der Detailansicht nicht wegnehmen
   if (!detail_open) {
     files_t *f = data_take_files();
     if (f) {
@@ -2779,6 +3001,7 @@ static void take_data(void) {
       J.loading[1] = false;
       if (J.tab_sel == 1) jobs_rebuild();
       data_free_history(old);
+      fin_fill();
     }
   }
   jobinfo_t *ji = data_take_jobinfo();
@@ -2812,6 +3035,7 @@ static void take_data(void) {
       if (J.tab_sel == 2 && !(OV.root && OV.kind == 4)) jobs_rebuild();
       if (!(OV.root && OV.kind == 5)) maint_pd_rebuild();
     }
+    fin_fill();
     free(old);
   }
   cam_tick();
@@ -2873,6 +3097,101 @@ static void pause_check(const state_t *st) {
   confirm_ex("Druck pausiert", pause_reason, "Fortsetzen", B_GO, pz_resume, "Schließen", NULL);
 }
 
+// ---------------------------------------------------------------- Druck fertig: Ergebnis, Platte frei, nächster Auftrag
+static struct {
+  char path[128], name[128];
+  float duration;
+  bool filled;
+  lv_obj_t *fil, *next;
+} FIN;
+static void fin_body(lv_obj_t *b, const thumb_t *th, const char *d, const char *fil);
+static const pd_job_t *fin_next_job(void) {
+  if (!SP || !SP->online) return NULL;
+  const pd_job_t *best = NULL;
+  for (int i = 0; i < SP->njobs; i++) {
+    const pd_job_t *j = &SP->jobs[i];
+    if (strcmp(j->status, "queued")) continue;
+    if (j->mine) return j;
+    if (!best) best = j;
+  }
+  return best;
+}
+static void fin_plate_cb(lv_event_t *e) {
+  (void)e;
+  data_pd_plate_clear();
+  ov_close(NULL);
+}
+static void fin_next_cb(lv_event_t *e) {
+  (void)e;
+  const pd_job_t *j = fin_next_job();
+  if (!j) return;
+  data_pd_start(j->id, true);
+  toast("Nächster Auftrag wird gestartet …");
+  ov_close(NULL);
+}
+static void fin_fill(void) {
+  if (!(OV.root && OV.kind == 8) || !FIN.fil) return;
+  const pd_job_t *nx = fin_next_job();
+  char t[200];
+  if (nx) snprintf(t, sizeof t, "Als Nächstes: %s%s%s", nx->name, nx->order[0] ? " · " : "", nx->order);
+  else if (SP && SP->online) snprintf(t, sizeof t, "In PrintDock wartet nichts weiter für diesen Drucker.");
+  else snprintf(t, sizeof t, "Teil abnehmen, dann ist der Drucker wieder bereit.");
+  lv_label_set_text(FIN.next, t);
+  if (FIN.filled || !SH) return;
+  for (int i = 0; i < SH->n && i < 3; i++) {
+    const hist_job_t *h = &SH->items[i];
+    if (strcmp(h->path, FIN.path) || strcmp(h->status, "completed")) continue;
+    if (h->filament_mm > 0) {
+      // 1,75 mm Filament: etwa 3 g pro Meter (PLA)
+      snprintf(t, sizeof t, "%.1f m · ca. %.0f g", h->filament_mm / 1000.0f, h->filament_mm / 1000.0f * 2.98f);
+      lv_label_set_text(FIN.fil, t);
+    }
+    FIN.filled = true;
+    // Bild aus dem Verlauf nachreichen: Ansicht neu aufbauen
+    if (h->thumb.ok) {
+      lv_obj_t *b = OV.body;
+      lv_obj_clean(b);
+      char d[32];
+      fmt_dur(d, sizeof d, FIN.duration);
+      fin_body(b, &h->thumb, d, h->filament_mm > 0 ? t : "–");
+      fin_fill();
+    }
+    break;
+  }
+}
+static void fin_body(lv_obj_t *b, const thumb_t *th, const char *d, const char *fil) {
+  detail_head(b, th, ICON_OK, FIN.name, "Fertig gedruckt", C_LAUCH);
+  kv(b, "Druckzeit", d);
+  FIN.fil = kv(b, "Filament", fil);
+  FIN.next = label(b, "", &kz_text_12, C_GED);
+  lv_obj_set_width(FIN.next, lv_pct(100));
+  lv_label_set_long_mode(FIN.next, LV_LABEL_LONG_WRAP);
+}
+static void fin_open(const state_t *st) {
+  memset(&FIN, 0, sizeof FIN);
+  snprintf(FIN.path, sizeof FIN.path, "%s", st->filename);
+  file_title(st->filename, FIN.name, sizeof FIN.name);
+  FIN.duration = st->print_duration;
+  bool pd = SP && SP->paired;
+  lv_obj_t *b = ov_open(8, "Druck fertig", true);
+  char d[32];
+  fmt_dur(d, sizeof d, FIN.duration);
+  fin_body(b, NULL, d, "…");
+  if (pd) {
+    lv_obj_t *p = button(OV.foot, "Platte ist frei", B_NORMAL, fin_plate_cb, NULL);
+    lv_obj_set_flex_grow(p, 1);
+    const pd_job_t *nx = fin_next_job();
+    if (nx) {
+      lv_obj_t *n = button(OV.foot, "Nächsten starten", B_GO, fin_next_cb, NULL);
+      lv_obj_set_flex_grow(n, 1);
+    }
+  } else {
+    lv_obj_t *p = button(OV.foot, "Fertig", B_GO, ov_close, NULL);
+    lv_obj_set_flex_grow(p, 1);
+  }
+  fin_fill();
+}
+
 // Hinweis, wenn ein Druck endet
 static void print_end_check(const state_t *st) {
   static job_t prev = JOB_IDLE;
@@ -2892,8 +3211,7 @@ static void print_end_check(const state_t *st) {
   data_want_history();
   data_want_pd();
   if (st->job == JOB_COMPLETE) {
-    snprintf(t, sizeof t, "„%s“ ist fertig (%s). Teil abnehmen, dann ist der Drucker wieder bereit.", name, d);
-    notice("Druck fertig", t);
+    fin_open(st);
   } else if (st->job == JOB_CANCELLED) {
     snprintf(t, sizeof t, "„%s“ wurde nach %s abgebrochen.", name, d);
     notice("Druck abgebrochen", t);
@@ -2929,6 +3247,8 @@ void ui_update(bool force) {
   pause_check(&st);
   cal_check(&st);
   if (OV.root && OV.kind == 1) tu_show(&st);
+  ob_show(&st);
+  if (OV.root && OV.kind == 9 && st.job != JOB_PRINTING && st.job != JOB_PAUSED) ov_close(NULL);
   if (OV.root && OV.kind == 6) prep_refresh();
   u1_messages(&st);
 
@@ -2944,28 +3264,161 @@ void ui_update(bool force) {
 
 int ui_exit_request(void) { return exit_code; }
 
-// ---------------------------------------------------------------- Display-Timeout
+// ---------------------------------------------------------------- Ruhe: dunkler, Fortschritt groß oder aus; nachts aus
 
-static bool sleeping;
-static lv_obj_t *wake_catcher;
-static void wake_cb(lv_event_t *e) {
-  (void)e;
-  sleeping = false;
-  backlight_set(g_cfg.backlight, g_cfg.brightness);
-  lv_obj_delete_async(wake_catcher);
+static int rest;                  // 0 wach, sonst g_cfg.sleep_mode + 1 bzw. 3 (Nacht)
+static lv_obj_t *wake_catcher;    // fängt die erste Berührung ab (weckt nur, löst nichts aus)
+static struct {
+  lv_obj_t *root, *pct, *state, *file, *line, *clock, *bar;
+} SV;
+static uint32_t last_bl_write;
+static bool night_now(void) {
+  if (g_cfg.night_from < 0 || g_cfg.night_to < 0 || g_cfg.night_from == g_cfg.night_to) return false;
+  time_t now = time(NULL);
+  struct tm tm;
+  localtime_r(&now, &tm);
+  int h = tm.tm_hour;
+  return g_cfg.night_from < g_cfg.night_to ? (h >= g_cfg.night_from && h < g_cfg.night_to) : (h >= g_cfg.night_from || h < g_cfg.night_to);
+}
+static void saver_close(void) {
+  if (SV.root) lv_obj_delete(SV.root);
+  memset(&SV, 0, sizeof SV);
+}
+void ui_wake(void) {
+  if (!rest) return;
+  rest = 0;
+  saver_close();
+  if (wake_catcher) lv_obj_delete_async(wake_catcher);
   wake_catcher = NULL;
+  backlight_set(g_cfg.backlight, g_cfg.brightness);
+  last_bl_write = lv_tick_get();
   lv_display_trigger_activity(NULL);
 }
+static void wake_cb(lv_event_t *e) {
+  (void)e;
+  ui_wake();
+}
+static void saver_update(const state_t *st) {
+  if (!SV.root) return;
+  time_t now = time(NULL);
+  struct tm tm;
+  localtime_r(&now, &tm);
+  char b[160];
+  strftime(b, sizeof b, "%H:%M", &tm);
+  lv_label_set_text(SV.clock, b);
+  bool busy = st->job == JOB_PRINTING || st->job == JOB_PAUSED;
+  if (busy) {
+    int pct = (int)(st->progress * 100 + 0.5f);
+    snprintf(b, sizeof b, "%d%%", pct);
+    lv_label_set_text(SV.pct, b);
+    lv_bar_set_value(SV.bar, pct, LV_ANIM_OFF);
+    lv_obj_remove_flag(SV.bar, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(SV.state, st->job == JOB_PAUSED ? "Pausiert" : "Druckt");
+    char name[128];
+    file_title(st->filename, name, sizeof name);
+    lv_label_set_text(SV.file, name);
+    float p = st->progress < 0 ? 0 : st->progress > 1 ? 1 : st->progress, left = -1;
+    if (st->total_duration > 0) left = st->total_duration - st->print_duration;
+    else if (p > 0.02f) left = st->print_duration / p - st->print_duration;
+    if (left >= 0) {
+      char d[32], at[16];
+      fmt_dur(d, sizeof d, left);
+      time_t end = now + (time_t)left;
+      struct tm te;
+      localtime_r(&end, &te);
+      strftime(at, sizeof at, "%H:%M", &te);
+      snprintf(b, sizeof b, "noch %s  ·  fertig um %s", d, at);
+    } else
+      b[0] = 0;
+    lv_label_set_text(SV.line, b);
+  } else {
+    lv_label_set_text(SV.pct, b); // Uhrzeit groß
+    lv_label_set_text(SV.clock, "");
+    lv_obj_add_flag(SV.bar, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(SV.state, st->job == JOB_COMPLETE ? "Druck fertig" : st->job == JOB_ERROR ? "Fehler – bitte nachsehen" : "Bereit");
+    lv_label_set_text(SV.file, "");
+    snprintf(b, sizeof b, "Düse %.0f°  ·  Bett %.0f°", st->ext[st->active_tool >= 0 ? st->active_tool : 0].temp, st->bed.temp);
+    lv_label_set_text(SV.line, b);
+  }
+}
+static void saver_open(void) {
+  saver_close();
+  SV.root = lv_obj_create(lv_layer_top());
+  lv_obj_remove_style_all(SV.root);
+  lv_obj_set_size(SV.root, lv_pct(100), lv_pct(100));
+  lv_obj_set_style_bg_color(SV.root, lv_color_hex(0x0E0C0B), 0);
+  lv_obj_set_style_bg_opa(SV.root, LV_OPA_COVER, 0);
+  lv_obj_set_style_pad_all(SV.root, 22, 0);
+  lv_obj_set_flex_flow(SV.root, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(SV.root, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+  lv_obj_set_style_pad_top(SV.root, 46, 0);
+  lv_obj_remove_flag(SV.root, LV_OBJ_FLAG_SCROLLABLE);
+  SV.clock = label(SV.root, "", &kz_disp_16, 0x8A7F76);
+  SV.state = label(SV.root, "", &kz_text_14b, 0xEDE4D8);
+  SV.pct = label(SV.root, "", &kz_disp_72, 0xFFFFFF);
+  SV.bar = lv_bar_create(SV.root);
+  lv_obj_set_size(SV.bar, lv_pct(100), 8);
+  lv_obj_set_style_bg_color(SV.bar, lv_color_hex(0x2A2522), LV_PART_MAIN);
+  lv_obj_set_style_bg_opa(SV.bar, LV_OPA_COVER, LV_PART_MAIN);
+  lv_obj_set_style_bg_color(SV.bar, C(C_LAUCH), LV_PART_INDICATOR);
+  lv_obj_set_style_radius(SV.bar, 4, LV_PART_MAIN);
+  lv_obj_set_style_radius(SV.bar, 4, LV_PART_INDICATOR);
+  lv_bar_set_range(SV.bar, 0, 100);
+  SV.file = label(SV.root, "", &kz_text_12b, 0xEDE4D8);
+  lv_label_set_long_mode(SV.file, LV_LABEL_LONG_DOT);
+  lv_obj_set_width(SV.file, lv_pct(100));
+  SV.line = label(SV.root, "", &kz_text_12, 0xA89C92);
+  lv_obj_set_style_margin_top(SV.bar, 6, 0);
+  lv_obj_set_style_margin_top(SV.file, 12, 0);
+  state_t st;
+  state_lock();
+  memcpy(&st, &g_state, sizeof st);
+  state_unlock();
+  saver_update(&st);
+}
+static void rest_enter(int mode) {
+  rest = mode;
+  if (mode == 2) { // Fortschritt groß, Display gedimmt
+    saver_open();
+    backlight_set(g_cfg.backlight, g_cfg.brightness / 3 < 20 ? 20 : g_cfg.brightness / 3);
+  } else if (mode == 1) // nur dunkler
+    backlight_set(g_cfg.backlight, g_cfg.brightness / 6 < 10 ? 10 : g_cfg.brightness / 6);
+  else // aus
+    backlight_set(g_cfg.backlight, 0);
+  if (!wake_catcher) {
+    wake_catcher = box(lv_layer_top());
+    lv_obj_set_size(wake_catcher, lv_pct(100), lv_pct(100));
+    lv_obj_add_flag(wake_catcher, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(wake_catcher, wake_cb, LV_EVENT_PRESSED, NULL);
+  }
+  lv_obj_move_foreground(wake_catcher);
+}
 void ui_sleep_tick(void) {
-  if (sleeping || g_cfg.sleep_min <= 0) return;
-  if (lv_display_get_inactive_time(NULL) < (uint32_t)g_cfg.sleep_min * 60000u) return;
-  sleeping = true;
-  backlight_set(g_cfg.backlight, 0);
-  // Die erste Berührung weckt nur auf und löst nichts aus
-  wake_catcher = box(lv_layer_top());
-  lv_obj_set_size(wake_catcher, lv_pct(100), lv_pct(100));
-  lv_obj_add_flag(wake_catcher, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_add_event_cb(wake_catcher, wake_cb, LV_EVENT_PRESSED, NULL);
+  // Ereignisse, die man sehen muss, wecken das Display (Druck fertig, Pause, Fehler, Dialog offen)
+  static job_t prev_job = JOB_IDLE;
+  static int prev_exc;
+  state_t st;
+  state_lock();
+  memcpy(&st, &g_state, sizeof st);
+  state_unlock();
+  bool event = (st.job != prev_job && (st.job == JOB_COMPLETE || st.job == JOB_PAUSED || st.job == JOB_ERROR || st.job == JOB_CANCELLED)) || st.nexc > prev_exc;
+  prev_job = st.job;
+  prev_exc = st.nexc;
+  if (event && rest) ui_wake();
+  if (rest) {
+    if (rest == 2) saver_update(&st);
+    if (rest == 3 && !night_now()) ui_wake();
+    return;
+  }
+  // Wach: Helligkeit regelmäßig neu setzen – falls jemand anders das Display ausgeschaltet hat, kommt es so zurück
+  if (lv_tick_elaps(last_bl_write) > 60000) {
+    backlight_set(g_cfg.backlight, g_cfg.brightness);
+    last_bl_write = lv_tick_get();
+  }
+  uint32_t idle = lv_display_get_inactive_time(NULL);
+  if (night_now() && idle > 60000u) return rest_enter(3);
+  if (g_cfg.sleep_min <= 0 || idle < (uint32_t)g_cfg.sleep_min * 60000u) return;
+  rest_enter(g_cfg.sleep_mode == 0 ? 1 : g_cfg.sleep_mode == 1 ? 2 : 3);
 }
 
 // Für Bildschirmfotos im Simulator: Übersicht bzw. Editor öffnen und wieder schließen
@@ -3059,10 +3512,45 @@ void ui_debug_open(int what) {
   } else if (what >= 10 && what <= 12) {
     J.tab_sel = what - 10;
     jobs_rebuild();
+  } else if (what == 13) { // Teile überspringen
+    static const char *nm[5] = { "Gehaeuse_Deckel.stl_id_0_copy_0", "Gehaeuse_Deckel.stl_id_0_copy_1", "Clip.stl_id_1_copy_0", "Clip.stl_id_1_copy_1", "Schild_gross.stl_id_2_copy_0" };
+    static const float bx[5][4] = { { 40, 150, 110, 230 }, { 130, 150, 200, 230 }, { 40, 60, 75, 100 }, { 90, 60, 125, 100 }, { 150, 40, 235, 120 } };
+    state_lock();
+    g_state.job = JOB_PRINTING;
+    g_state.nobj = 5;
+    for (int i = 0; i < 5; i++) {
+      memset(&g_state.obj[i], 0, sizeof g_state.obj[i]);
+      snprintf(g_state.obj[i].name, sizeof g_state.obj[i].name, "%s", nm[i]);
+      g_state.obj[i].x0 = bx[i][0], g_state.obj[i].y0 = bx[i][1], g_state.obj[i].x1 = bx[i][2], g_state.obj[i].y1 = bx[i][3];
+      g_state.obj[i].has_box = true;
+    }
+    g_state.obj[3].excluded = true;
+    snprintf(g_state.cur_obj, sizeof g_state.cur_obj, "%s", nm[1]);
+    state_unlock();
+    objects_open(NULL);
+  } else if (what == 14) { // Druck fertig
+    state_lock();
+    g_state.job = JOB_COMPLETE;
+    if (SH && SH->n) snprintf(g_state.filename, sizeof g_state.filename, "%s", SH->items[0].path);
+    g_state.print_duration = 2 * 3600 + 14 * 60;
+    memcpy(&st, &g_state, sizeof st);
+    state_unlock();
+    if (SH && SH->n) {
+      snprintf(SH->items[0].status, sizeof SH->items[0].status, "completed");
+      if (SH->items[0].filament_mm <= 0) SH->items[0].filament_mm = 11840;
+    }
+    fin_open(&st);
+  } else if (what == 15) { // Bildschirmschoner
+    rest_enter(2);
+  } else if (what == 16) { // Update bereit
+    if (SP) snprintf(SP->update_ver, sizeof SP->update_ver, "0.6.1");
+    update_tick();
   } else {
     status_close(NULL);
     fe_close(NULL);
     ov_close(NULL);
     dlg_close(NULL);
+    ui_wake();
+    if (SP) SP->update_ver[0] = 0;
   }
 }

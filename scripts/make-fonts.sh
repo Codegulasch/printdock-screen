@@ -8,6 +8,8 @@ gen() { $C --no-compress --no-prefilter --bpp 4 --size "$2" --font "$1" -r "$R" 
 gen fonts-src/Archivo-850-112.ttf 16 kz_disp_16
 gen fonts-src/Archivo-850-112.ttf 20 kz_disp_20
 gen fonts-src/Archivo-850-112.ttf 30 kz_disp_30
+# große Ziffern für den Bildschirmschoner
+$C --no-compress --no-prefilter --bpp 4 --size 72 --font fonts-src/Archivo-850-112.ttf -r "0x20,0x25,0x2D,0x30-0x3A" --format lvgl --lv-include lvgl.h -o src/fonts/kz_disp_72.c
 gen fonts-src/IBMPlexSans-400.ttf 12 kz_text_12
 gen fonts-src/IBMPlexSans-600.ttf 12 kz_text_12b
 gen fonts-src/IBMPlexSans-600.ttf 14 kz_text_14b

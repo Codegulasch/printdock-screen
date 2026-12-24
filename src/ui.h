@@ -9,5 +9,6 @@ void ui_create(void);
 void ui_show(page_t p);
 void ui_update(bool force);   // Werte aus g_state übernehmen
 int ui_exit_request(void);    // != 0: Programm soll mit diesem Code enden
-void ui_sleep_tick(void);     // Display-Timeout
+void ui_sleep_tick(void);     // Ruhe: dimmen, Bildschirmschoner, nachts aus
+void ui_wake(void);
 void ui_debug_open(int what); // Simulator: 0 Verbindungen, 1 Filament-Editor, 2 schließen, 3 Anpassen, 4 Datei, 5 Spule, 10–12 Reiter

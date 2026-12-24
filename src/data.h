@@ -95,6 +95,7 @@ typedef struct {
   pd_slot_t slots[8];
   pd_task_t tasks[16];
   long synced;            // time()
+  char update_ver[24];    // PrintDock hält eine neuere Version von PrintDock Screen bereit
 } pd_t;
 
 // ---------------------------------------------------------------- Druck vorbereiten: Filamente einer Datei
@@ -147,6 +148,9 @@ void data_want_pd(void);
 void data_pd_start(const char *item_id, bool plate_confirmed);
 void data_pd_assign(const char *slot_key, const char *spool_id); // spool_id NULL = Spule entfernen
 void data_pd_maint_done(const char *task_id);
+void data_pd_plate_clear(void);           // Druckplatte ist geräumt
+void data_pd_update(void);                // neue Version aus PrintDock laden und einspielen
+int data_update_state(char *msg, int n);  // 0 nichts, 1 läuft, 2 fertig (Neustart nötig), -1 Fehler
 
 // Übernehmen: liefert NULL, wenn es nichts Neues gibt
 files_t *data_take_files(void);

@@ -4,7 +4,7 @@
 
 Eigene Bedienoberfläche für das Touch-Display des **Snapmaker U1** – ein **Codegulasch**-Projekt im Design von **Kunststoffzeugs**. Sie ersetzt die Snapmaker-Oberfläche (oder HelixScreen) auf dem Drucker und bekommt später ihre Aufträge, Spulen und Wartungen aus [PrintDock](https://github.com/Codegulasch/printdock).
 
-> **Version 0.5.0** – alles Wichtige der Snapmaker-Oberfläche läuft direkt über den Drucker (Moonraker), auch ohne PrintDock. Mit PrintDock gekoppelt kommen Aufträge, Spulen und Wartung dazu.
+> **Version 0.6.0** – alles Wichtige der Snapmaker-Oberfläche läuft direkt über den Drucker (Moonraker), auch ohne PrintDock. Mit PrintDock gekoppelt kommen Aufträge, Spulen und Wartung dazu.
 
 | Druck | Dateien | PrintDock-Aufträge |
 |---|---|---|
@@ -24,6 +24,10 @@ Eigene Bedienoberfläche für das Touch-Display des **Snapmaker U1** – ein **C
 - **Filament:** Slots T0–T3 mit Material, Farbe, Hersteller und Restgewicht (RFID). **Einstellen** (Material, Hersteller, Variante, Farbe), **Laden** und **Entladen** über den Einzug des U1 (mit Anzeige, was er gerade tut), Werkzeug aktivieren.
 - **Steuerung:** Achsen bewegen, Referenzfahrt, Vorheizen, Bauteillüfter, Licht, Motoren aus.
 - **Wartung → Kalibrieren:** Bett vermessen, Düsenversatz (XY, mit Aufforderung zum Abnehmen der Druckplatte), Resonanz (Input Shaping) und Pressure Advance je Düse – mit den Abläufen der U1-Firmware.
+- **Druck fertig:** Karte mit Bild, Zeit und Verbrauch; „Platte ist frei“ und „Nächsten starten“ direkt an PrintDock.
+- **Teil überspringen:** misslungenes Teil im laufenden Druck antippen und weglassen.
+- **Ruhe und Nacht:** dunkler, Fortschritt groß oder aus; nachts aus; erste Berührung weckt nur.
+- **Update über PrintDock:** Paket in PrintDock hochladen, am Display installieren – kein SSH mehr nötig.
 - **Pause mit Grund:** Pausiert der Drucker von selbst (Filament leer/gerissen, verheddert), sagt ein Dialog warum – mit „Fortsetzen“.
 - **Kamera:** Knopf „Kamera“ auf der Druck-Seite zeigt das laufend erneuerte Kamerabild.
 - **Statusleiste:** Kamera, WLAN (Farbe nach Signal), Drucker. Antippen zeigt WLAN-Name, Signal, IP-Adresse, Kamera und PrintDock.

@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define PDS_VERSION "0.5.0"
+#define PDS_VERSION "0.6.0"
 #define PDS_TOOLS 4
 
 typedef enum { KLIPPY_UNKNOWN, KLIPPY_READY, KLIPPY_STARTUP, KLIPPY_SHUTDOWN, KLIPPY_ERROR, KLIPPY_OFFLINE } klippy_t;
@@ -94,7 +94,15 @@ typedef struct {
 
   wifi_t wifi;
   int camera;              // -1 keine Kamera eingerichtet, 0 aus, 1 läuft
-  bool runout[PDS_TOOLS];  // Bewegungssensor meldet: Filament steht (leer, gebrochen, hängt)
+  bool runout[PDS_TOOLS];
+  // Objekte im laufenden Druck (Klipper exclude_object): zum Überspringen einzelner Teile
+  int nobj;
+  struct {
+    char name[48];
+    float cx, cy, x0, y0, x1, y1;  // Mitte und Umriss-Rechteck in mm
+    bool has_box, excluded;
+  } obj[24];
+  char cur_obj[48];  // Bewegungssensor meldet: Filament steht (leer, gebrochen, hängt)
   int light;               // -1 unbekannt, 0 aus, 1 an
 
   // Ergebnis des letzten markierten Befehls (mr_gcode_tag): für mehrstufige Abläufe wie das Kalibrieren

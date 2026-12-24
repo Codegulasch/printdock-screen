@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include "cJSON.h"
@@ -122,6 +124,36 @@ static void push_act(char kind, const char *a, const char *b, bool flag) {
 void data_pd_start(const char *item_id, bool plate) { push_act('S', item_id, NULL, plate); }
 void data_pd_assign(const char *key, const char *spool) { push_act('A', key, spool, false); }
 void data_pd_maint_done(const char *task) { push_act('M', task, NULL, false); }
+void data_pd_plate_clear(void) { push_act('P', "", NULL, true); }
+
+// ---------------------------------------------------------------- Update über PrintDock
+static int upd_state;          // 0 nichts, 1 läuft, 2 fertig, -1 Fehler
+static char upd_msg[160];
+static bool want_upd;
+void data_pd_update(void) {
+  pthread_mutex_lock(&d_lock);
+  if (upd_state != 1) {
+    upd_state = 1;
+    snprintf(upd_msg, sizeof upd_msg, "Wird geladen …");
+    want_upd = true;
+    pthread_cond_signal(&d_cond);
+  }
+  pthread_mutex_unlock(&d_lock);
+}
+int data_update_state(char *msg, int n) {
+  pthread_mutex_lock(&d_lock);
+  int st = upd_state;
+  if (msg) snprintf(msg, n, "%s", upd_msg);
+  pthread_mutex_unlock(&d_lock);
+  return st;
+}
+static void upd_set(int st, const char *m) {
+  pthread_mutex_lock(&d_lock);
+  upd_state = st;
+  snprintf(upd_msg, sizeof upd_msg, "%s", m);
+  pthread_mutex_unlock(&d_lock);
+  pds_log("update: %s", m);
+}
 
 #define TAKE(type, var)                \
   type *data_take_##var(void) {        \
@@ -727,6 +759,7 @@ static void pd_parse(cJSON *o) {
   pd.njobs = pd.nspools = pd.nslots = pd.ntasks = 0;
   scpy(pd.name, sizeof pd.name, str(obj(o, "printer"), "name"));
   pd.plate_check = cJSON_IsTrue(obj(o, "plateCheck"));
+  scpy(pd.update_ver, sizeof pd.update_ver, str(obj(o, "screenUpdate"), "version"));
   cJSON *a, *it;
   a = obj(o, "spools");
   cJSON_ArrayForEach(it, a) {
@@ -806,8 +839,9 @@ static void pd_parse(cJSON *o) {
 static http_res_t pd_call(const char *method, const char *path, const char *body) {
   char url[512], hdr[160];
   snprintf(url, sizeof url, "%s/api/screen/%s%s", pd.url, pd_printer, path);
-  snprintf(hdr, sizeof hdr, "X-Api-Key: %s\r\n", pd_key);
-  return http_request_ex(method, url, body, body ? "application/json" : NULL, pd_key[0] ? hdr : NULL, 8000);
+  if (pd_key[0]) snprintf(hdr, sizeof hdr, "X-Api-Key: %s\r\nX-Screen-Version: %s\r\n", pd_key, PDS_VERSION);
+  else snprintf(hdr, sizeof hdr, "X-Screen-Version: %s\r\n", PDS_VERSION);
+  return http_request_ex(method, url, body, body ? "application/json" : NULL, hdr, 8000);
 }
 
 static void pd_error_text(http_res_t *r, char *out, size_t n) {
@@ -867,6 +901,10 @@ static void pd_sync(void) {
       else cJSON_AddNullToObject(b, "spoolId");
       path = "/assign";
       ok_text = a.b[0] ? "Spule zugeordnet" : "Spule entfernt";
+    } else if (a.kind == 'P') {
+      cJSON_AddBoolToObject(b, "clear", true);
+      path = "/plate";
+      ok_text = "Platte als frei gemeldet";
     } else if (a.kind == 'M') {
       cJSON_AddStringToObject(b, "taskId", a.a);
       path = "/maint";
@@ -905,6 +943,50 @@ static void pd_sync(void) {
   pd_publish();
 }
 
+// Neue Version aus PrintDock holen, mit dem Installer aus dem Paket einspielen und neu einhängen.
+// Danach beendet sich die Oberfläche (data_update_state == 2), lmd startet sie mit dem neuen Programm.
+static void pd_do_update(void) {
+  if (!pd.paired) return upd_set(-1, "Nicht mit PrintDock gekoppelt");
+  char url[512], hdr[160];
+  snprintf(url, sizeof url, "%s/api/screen/%s/package", pd.url, pd_printer);
+  snprintf(hdr, sizeof hdr, "X-Api-Key: %s\r\nX-Screen-Version: %s\r\n", pd_key, PDS_VERSION);
+  http_res_t r = http_request_ex("GET", url, NULL, NULL, pd_key[0] ? hdr : NULL, 120000);
+  if (r.status != 200 || r.len < 100000 || (unsigned char)r.body[0] != 0x1f || (unsigned char)r.body[1] != 0x8b) {
+    char m[120];
+    if (r.status == 200) snprintf(m, sizeof m, "Paket aus PrintDock ist beschädigt");
+    else pd_error_text(&r, m, sizeof m);
+    http_free(&r);
+    return upd_set(-1, m);
+  }
+  mkdir("/tmp/pds-update", 0755);
+  FILE *f = fopen("/tmp/pds-update/pkg.tgz", "wb");
+  bool ok = f && fwrite(r.body, 1, r.len, f) == r.len;
+  if (f) fclose(f);
+  http_free(&r);
+  if (!ok) return upd_set(-1, "Paket ließ sich nicht speichern");
+  upd_set(1, "Wird installiert …");
+  // Installer aus dem neuen Paket benutzen; danach das neue Programm über /usr/bin/gui legen
+  const char *cmd =
+    "cd /tmp/pds-update && rm -rf printdock-screen && tar -xzf pkg.tgz && sh printdock-screen/install.sh /tmp/pds-update/pkg.tgz >/tmp/pds-update/log 2>&1"
+    " && (umount -l /usr/bin/gui 2>/dev/null; mount -o ro --bind /userdata/printdock-screen/printdock-screen /usr/bin/gui)"
+    " >>/tmp/pds-update/log 2>&1";
+  int rc = system(cmd);
+  if (rc != 0) {
+    char m[160] = "Installation fehlgeschlagen";
+    FILE *lf = fopen("/tmp/pds-update/log", "r");
+    if (lf) {
+      char line[140], last[140] = "";
+      while (fgets(line, sizeof line, lf))
+        if (line[0] != '\n') scpy(last, sizeof last, line);
+      fclose(lf);
+      last[strcspn(last, "\r\n")] = 0;
+      if (last[0]) snprintf(m, sizeof m, "Installation fehlgeschlagen: %s", last);
+    }
+    return upd_set(-1, m);
+  }
+  upd_set(2, "Installiert – PrintDock Screen startet neu");
+}
+
 // ---------------------------------------------------------------- Thread
 
 static void *data_main(void *arg) {
@@ -912,7 +994,7 @@ static void *data_main(void *arg) {
   time_t last_pd = 0;
   for (;;) {
     pthread_mutex_lock(&d_lock);
-    if (!want_files && !want_hist && !want_info && !want_pd && !want_ji && !want_cam && !want_con) {
+    if (!want_files && !want_hist && !want_info && !want_pd && !want_ji && !want_cam && !want_con && !want_upd) {
       struct timespec ts;
       clock_gettime(CLOCK_REALTIME, &ts);
       ts.tv_sec += 2;
@@ -920,12 +1002,14 @@ static void *data_main(void *arg) {
     }
     bool f = want_files, h = want_hist, i = want_info, p = want_pd, ji = want_ji, cam = want_cam, con = want_con;
     int cw = cam_w, ch = cam_h;
-    want_cam = want_con = false;
+    bool up = want_upd;
+    want_cam = want_con = want_upd = false;
     char jp[160];
     scpy(jp, sizeof jp, ji_path);
     want_files = want_hist = want_info = want_pd = want_ji = false;
     pthread_mutex_unlock(&d_lock);
     if (ji) load_jobinfo(jp); // zuerst: darauf wartet jemand
+    if (up) pd_do_update();
     if (con) load_console();
     if (cam) load_camera(cw, ch);
     time_t now = time(NULL);

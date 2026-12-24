@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+- **Druck fertig:** Am Ende erscheint eine Karte mit Bild, Druckzeit und Filamentverbrauch. Mit PrintDock gekoppelt: „Platte ist frei“ meldet die geräumte Platte an PrintDock, „Nächsten starten“ startet direkt den nächsten Auftrag aus der Warteschlange.
+- **Teil überspringen:** Unter „Anpassen“ zeigt eine Draufsicht alle Teile des laufenden Drucks; ein Tipp lässt ein misslungenes Teil weg, die anderen laufen weiter (Klipper `EXCLUDE_OBJECT`, braucht „Label objects“ im Slicer).
+- **Ruhe:** Nach einstellbarer Zeit wird das Display dunkler, zeigt Fortschritt und Restzeit groß (Bildschirmschoner) oder geht aus; nachts optional ganz aus. Die erste Berührung weckt nur. Druckende, Pause und Fehler wecken das Display von selbst. Die Helligkeit wird regelmäßig neu gesetzt, damit das Display nicht dunkel hängen bleibt.
+- **Update über PrintDock:** Neue Versionen lädt man einmal in PrintDock hoch (Drucker bearbeiten → Paket hochladen); das Display bietet sie unter Einstellungen → „Neue Version“ an, lädt, installiert und startet sich neu – ohne SSH. Braucht PrintDock 0.36.0.
+
 ## 0.5.0
 - **Pause mit Grund:** Pausiert der Drucker von selbst (Filament leer oder gerissen, verheddert, Makro), erscheint ein Dialog mit dem Grund und „Fortsetzen“; der Grund steht auch auf der Druck-Seite. Ausgewertet werden die Filament-Bewegungssensoren der vier Köpfe und die letzte Meldung in der Klipper-Konsole (das Verheddern meldet der U1 nur dort, nicht als Fehlermeldung).
 - **Kamera am Display:** Knopf „Kamera“ auf der Druck-Seite zeigt das Bild der Druckerkamera, erneuert etwa jede Sekunde.
