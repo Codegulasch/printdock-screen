@@ -8,14 +8,14 @@ Eigene Bedienoberfläche für das Touch-Display des **Snapmaker U1** – ein **C
 
 | Druck | Dateien | PrintDock-Aufträge |
 |---|---|---|
-| ![Druck](docs/bilder/11-druck.png) | ![Dateien](docs/bilder/51-dateien.png) | ![PrintDock](docs/bilder/53-printdock.png) |
+| ![Druck](docs/bilder/b1-start-druck.png) | ![Dateien](docs/bilder/51-dateien.png) | ![PrintDock](docs/bilder/53-printdock.png) |
 | **Druck vorbereiten** | **Filament** | **Druck anpassen** |
 | ![Druck vorbereiten](docs/bilder/60-druck-vorbereiten.png) | ![Filament](docs/bilder/55-filament-pd.png) | ![Anpassen](docs/bilder/57-druck-anpassen.png) |
 
 ## Was drin ist
 
 **Ohne PrintDock (direkt vom Drucker):**
-- **Druck:** Fortschritt, Restzeit und Fertig-Uhrzeit, Schicht, alle vier Düsen und das Bett. Pause, Fortsetzen, Abbrechen. **Anpassen** während des Drucks: Geschwindigkeit, Fluss, Z-Offset (Babystepping), Düse, Bett, Bauteillüfter. Hinweis, wenn ein Druck fertig, abgebrochen oder mit Fehler beendet ist.
+- **Druck:** Das Teil wächst räumlich mit, dazu Fortschritt, Restzeit und Fertig-Uhrzeit, ein Zeitstrahl mit Farbwechseln und Pausen, alle vier Köpfe mit Spule und das Bett. Pause, Fortsetzen, Abbrechen. **Anpassen** während des Drucks: Geschwindigkeit, Fluss, Z-Offset (Babystepping), Düse, Bett, Bauteillüfter. Hinweis, wenn ein Druck fertig, abgebrochen oder mit Fehler beendet ist.
 - **Aufträge → Dateien:** alle G-Codes auf dem Drucker mit Vorschaubild, Druckzeit, Filament und Material. Details, **Drucken**, Löschen.
 - **Druck vorbereiten** wie in der Snapmaker-Oberfläche: Die Filamente der Datei (Farbe, Material, Gramm) werden automatisch passenden Werkzeugen zugeordnet (gleiches Material, ähnlichste Farbe nach CIEDE2000), antippen wechselt das Werkzeug, Warnung bei falschem Material oder leerem Werkzeug. Dazu Bett vermessen, Fluss kalibrieren und Zeitraffer. Gestartet wird mit `SDCARD_PRINT_FILE_WITH_PARAMETERS` – genau wie im Original.
 - **Meldungen des U1** (z. B. Filament leer, verheddert) als Dialog mit „Quittieren“; nach einem Stromausfall die Frage, ob der Druck fortgesetzt werden soll.

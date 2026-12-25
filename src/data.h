@@ -60,6 +60,7 @@ typedef struct {
 typedef struct {
   char id[40], name[96], order[64], status[12];
   float est;              // s
+  float grams;            // 0 = unbekannt
   bool mine;              // diesem Drucker fest zugewiesen
   char materials[64];
   uint32_t colors[4];

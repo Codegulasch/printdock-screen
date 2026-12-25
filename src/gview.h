@@ -31,6 +31,25 @@ int gv_find(int number);          // Index der Schicht mit dieser Nummer (nächs
 int gv_number(int idx);
 bool gv_copy(uint32_t *dst, uint32_t *seq); // kopiert das Bild (GV_PX²), wenn es neuer als *seq ist
 
+// ---- Räumliches Bild des Teils für die Startseite: gedruckt in Farbe, der Rest blass. Ruht, solange die Schicht-Ansicht offen ist.
+#define SZ_W 198
+#define SZ_H 132
+#define SZ_STREIFEN 400
+typedef struct {
+  bool ok;                        // Bild ist fertig
+  uint32_t seq;                   // steigt mit jedem neuen Bild
+  int n, idx;                     // Schichten, aktuelle (Index, -1 = noch keine)
+  int wechsel, wechsel_filament;  // Schicht mit dem nächsten Farbwechsel (0 = keiner), Filament im Slicer ab 0
+  uint8_t filament[SZ_STREIFEN];  // Hauptfilament entlang des Zeitstrahls
+  uint32_t farbe[16];             // Farben aus dem Slicer
+  bool duese;                     // Düse ist über dem Teil …
+  float dx, dy;                   // … an dieser Stelle im Bild
+} sz_info_t;
+void sz_zeige(const char *path, int number, bool fertig); // path "" = nichts mehr zeigen
+void sz_ruhe(bool an);            // Startseite ist nicht zu sehen: nichts abfragen, nichts zeichnen
+void sz_info(sz_info_t *out);
+bool sz_bild(uint32_t *dst);      // SZ_W × SZ_H, ARGB8888
+
 // ---- Höhenkarte
 #define MESH_MAX 24
 typedef struct {

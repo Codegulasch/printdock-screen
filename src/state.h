@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define PDS_VERSION "0.12.0"
+#define PDS_VERSION "0.13.0"
 #define PDS_TOOLS 4
 
 typedef enum { KLIPPY_UNKNOWN, KLIPPY_READY, KLIPPY_STARTUP, KLIPPY_SHUTDOWN, KLIPPY_ERROR, KLIPPY_OFFLINE } klippy_t;
@@ -73,6 +73,7 @@ typedef struct {
   int layer, layer_total;
   int pause_layer;         // geplante Pause vor dieser Schicht (0 = keine)
   char message[96];
+  char hinweis[120];       // M117 aus dem Slicer (display_status)
 
   heater_t ext[PDS_TOOLS];
   float nozzle[PDS_TOOLS]; // Düsendurchmesser, 0 = unbekannt

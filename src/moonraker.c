@@ -415,6 +415,8 @@ static void poll_once(void) {
   snprintf(g_state.filename, sizeof g_state.filename, "%s", file ? file : "");
   const char *msg = str(ps, "message");
   snprintf(g_state.message, sizeof g_state.message, "%s", msg ? msg : "");
+  const char *m117 = str(obj(st, "display_status"), "message");
+  snprintf(g_state.hinweis, sizeof g_state.hinweis, "%s", m117 ? m117 : "");
   float prog = (float)num(obj(st, "virtual_sdcard"), "progress", 0);
   float dprog = (float)num(obj(st, "display_status"), "progress", 0);
   g_state.progress = dprog > 0 ? dprog : prog;

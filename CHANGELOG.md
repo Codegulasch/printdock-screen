@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.0
+
+- **Neue Startseite im Druck:** Das Teil wächst räumlich mit, Schicht für Schicht in den Farben aus dem Slicer; was noch kommt, ist blass. Der Druckkopf zeigt, wo gerade gedruckt wird. Bis die Datei gelesen ist, steht das Vorschaubild da.
+- **Zeitstrahl:** Farbwechsel und geplante Pause im Fortschrittsbalken, darunter was als Nächstes kommt. Antippen plant eine Pause.
+- **Köpfe mit Spule:** Farbe, Temperatur und Restgewicht je Kopf, dazu das Bett. Bei Drucken, die am Display gestartet wurden, warnt der Screen, wenn eine Spule nicht bis zum Ende reicht.
+- **Neue Startseite in Ruhe:** nächster Auftrag aus PrintDock zum direkten Starten, sonst die neueste Datei. Dazu heute gedruckt, fällige Wartung oder weitere Aufträge.
+- **Vorheizen:** ein Knopf mit Auswahl PLA, PETG und Abkühlen.
+- **Antippen führt weiter:** Teil zu den Schichten, Kopf zum Filament, Bett zum Vorheizen.
+- **Slicer-Hinweise in der Pause:** Ein Text per M117 steht im Pause-Dialog, etwa „Magnete einlegen“.
+
 ## 0.12.0
 
 - **Neues Aussehen:** ruhiger grauer Grund, weiße Kästen, dunkle Leiste links und dunkle Kopfzeilen, eine Schrift für alles, größere Knöpfe. Zustände haben Farbe und Form: Dreieck druckt, zwei Balken wartet, Ring frei, Warndreieck Störung.

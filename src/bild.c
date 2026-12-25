@@ -34,6 +34,8 @@ lv_obj_t *bild_neu(lv_obj_t *parent, int w, int h, bild_t **out) {
 }
 void bild_leeren(bild_t *b) { memset(b->px, 0, (size_t)b->w * b->h * 4); }
 
+uint32_t *bild_punkte(bild_t *b) { return b->px; }
+
 // Farbe mit Deckung 0..1 über den Bildpunkt legen
 static void punkt(bild_t *b, int x, int y, uint32_t c, float a) {
   if (a <= 0 || x < 0 || y < 0 || x >= b->w || y >= b->h) return;
@@ -78,6 +80,14 @@ void bild_linie(bild_t *b, const pkt_t *p, int n, float d, uint32_t c) {
       for (int i = 0; i + 1 < n; i++) m = fminf(m, strecke(&p[i], &p[i + 1], x + .5f, y + .5f));
       float a = d / 2 + .5f - m;
       punkt(b, x, y, c, a > 1 ? 1 : a);
+    }
+}
+void bild_streifen(bild_t *b, int y, int h, const uint32_t *farbe, int n) {
+  float r = h / 2.f;
+  for (int j = 0; j < h; j++)
+    for (int x = 0; x < n; x++) {
+      float mx = x + .5f < r ? r : x + .5f > n - r ? n - r : x + .5f, a = r + .5f - hypotf(x + .5f - mx, j + .5f - r);
+      punkt(b, x, y + j, farbe[x], a > 1 ? 1 : a);
     }
 }
 void bild_pfeil(bild_t *b, const pkt_t *p, int n, float d, uint32_t c) {

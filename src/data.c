@@ -820,6 +820,7 @@ static void pd_parse(cJSON *o) {
         size_t l = strlen(j->materials);
         snprintf(j->materials + l, sizeof j->materials - l, "%s%s", l ? " · " : "", ty);
       }
+      j->grams += (float)num(m, "grams", 0);
       if (j->ncolors < 4 && str(m, "color")) j->colors[j->ncolors++] = hexcolor(str(m, "color"));
     }
   }

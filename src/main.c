@@ -20,6 +20,7 @@
 #include "farben.h"
 #include "lvgl.h"
 #include "moonraker.h"
+#include "gview.h"
 #include "state.h"
 #include "ui.h"
 
@@ -197,6 +198,7 @@ static void sim_data(void) {
     snprintf(j->order, sizeof j->order, "%s", jo[i]);
     snprintf(j->status, sizeof j->status, "queued");
     j->est = 3600 + i * 1700;
+    j->grams = 38 + i * 21;
     j->mine = i != 2;
     snprintf(j->materials, sizeof j->materials, i == 1 ? "PLA · PETG" : "PLA");
     j->colors[j->ncolors++] = col[i];
@@ -293,6 +295,7 @@ static int run_sim(const char *dir) {
   snprintf(p, sizeof p, "%s/00-start.ppm", dir);
   display_sim_save(d, p);
   ui_create();
+  gv_sim(142, 0.58f);
   static const char *names[PAGE_COUNT] = { "druck", "filament", "auftraege", "steuerung", "wartung", "einstellungen" };
   for (int v = 0; v < 3; v++) {
     sim_state(v);
@@ -300,7 +303,9 @@ static int run_sim(const char *dir) {
       // Druck: alle Zustände; Steuerung im Bereit-Zustand; sonst die Druck-Variante
       if (i == PAGE_CONTROL ? v != 1 : (v > 0 && i != PAGE_START)) continue;
       ui_show((page_t)i);
-      pump(50);
+      ui_update(true);
+      pump(v == 0 && i == PAGE_START ? 1500 : 50);
+      ui_update(true);
       lv_refr_now(d);
       snprintf(p, sizeof p, "%s/%d%d-%s%s.ppm", dir, v + 1, i + 1, names[i], v == 1 ? "-bereit" : v == 2 ? "-fehler" : "");
       display_sim_save(d, p);
@@ -351,6 +356,7 @@ static int run_sim(const char *dir) {
     { PAGE_FILAMENT, 51, "93-spule-tpu", 1 },
     { PAGE_FILAMENT, 52, "94-spule-weiterdrucken", 1 },
     { PAGE_FILAMENT, 53, "95-spule-spuelen", 1 },
+    { PAGE_START, 70, "b1-start-druck", 0 }, { PAGE_START, 71, "b2-start-bereit", 1 }, { PAGE_START, 72, "b3-vorheizen", 1 }, { PAGE_START, 73, "b4-spule-knapp", 0 }, { PAGE_START, 74, "b5-start-ohne-printdock", 1 },
     { PAGE_JOBS, 54, "96-vorbereiten-pause", 1 }, { PAGE_JOBS, 55, "97-pause-schicht-waehlen", 1 },
     { PAGE_MAINT, 56, "98-laeuft-heizt", 1 }, { PAGE_MAINT, 57, "99-laeuft-messen", 1 },
   };

@@ -20,7 +20,7 @@
 #define GRID 0xDDE0DBu
 
 // ---------------------------------------------------------------- G-Code lesen
-enum { T_OTHER, T_OUTER, T_WALL, T_INFILL, T_SOLID, T_SUPPORT, T_CUSTOM };
+enum { T_OTHER, T_OUTER, T_WALL, T_INFILL, T_SOLID, T_SUPPORT, T_TOWER, T_CUSTOM };
 
 typedef struct {
   double x, y, z, e;
@@ -32,6 +32,7 @@ typedef struct {
   long off;      // Anfang im G-Code
   int number;
   float z;
+  uint8_t main;  // Filament mit dem meisten Material in dieser Schicht
   pst_t st;      // Zustand am Anfang
 } layer_t;
 
@@ -48,6 +49,7 @@ static struct {
   layer_t *l;
   int n, cap;
   float bx0, by0, bx1, by1; // Bauteile ohne Startcode
+  float sx0, sy0, sx1, sy1; // nur das Teil, ohne Turm und Rand
   uint32_t color[16];
   int ncolor;
 } F;
@@ -70,6 +72,12 @@ static struct {
   bool zoom;
   float zx, zy;            // Mitte der Lupe in mm
 } R;
+static struct {            // Wunsch der Startseite
+  char path[160];
+  int number;
+  bool fertig, dirty, ruhe;
+  uint32_t gen;            // steigt mit jeder neuen Datei
+} Z;
 static gv_info_t I;        // unter lk
 static int *nums;          // Schichtnummern für die Oberfläche (unter lk)
 static int nnums;
@@ -100,7 +108,8 @@ static uint8_t type_of(const char *s) {
   if (!strncasecmp(s, "Outer", 5) || !strncasecmp(s, "External", 8)) return T_OUTER;
   if (!strncasecmp(s, "Inner", 5) || !strncasecmp(s, "Perimeter", 9) || !strncasecmp(s, "Overhang", 8)) return T_WALL;
   if (!strncasecmp(s, "Sparse", 6) || !strncasecmp(s, "Gap", 3)) return T_INFILL;
-  if (!strncasecmp(s, "Support", 7) || !strncasecmp(s, "Skirt", 5) || !strncasecmp(s, "Brim", 4) || !strncasecmp(s, "Prime", 5) || !strncasecmp(s, "Wipe", 4)) return T_SUPPORT;
+  if (!strncasecmp(s, "Support", 7)) return T_SUPPORT;
+  if (!strncasecmp(s, "Skirt", 5) || !strncasecmp(s, "Brim", 4) || !strncasecmp(s, "Prime", 5) || !strncasecmp(s, "Wipe", 4)) return T_TOWER;
   if (!strncasecmp(s, "Custom", 6)) return T_CUSTOM;
   return T_SOLID;
 }
@@ -169,9 +178,10 @@ static void gline(pst_t *s, const char *p, emit_t emit) {
   }
 }
 
+static bool sz_laeuft;      // der Thread arbeitet gerade für das räumliche Bild (nur im Thread)
 static bool cancelled(uint32_t gen) {
   pthread_mutex_lock(&lk);
-  bool r = R.gen != gen || !R.open;
+  bool r = sz_laeuft ? R.open || Z.gen != gen : R.gen != gen || !R.open;
   pthread_mutex_unlock(&lk);
   return r;
 }
@@ -197,6 +207,7 @@ static bool full_path(const char *rel, char *out, size_t n) {
 }
 
 static layer_t *cur_l; // Schicht, die der Leser gerade füllt
+static float len_t[16]; // Weg je Filament in cur_l
 static void emit_index(const pst_t *s, double x, double y) {
   if (!cur_l || s->type == T_CUSTOM) return;
   if (cur_l->z < 0) cur_l->z = (float)s->z;
@@ -205,6 +216,14 @@ static void emit_index(const pst_t *s, double x, double y) {
   if (ay < F.by0) F.by0 = ay;
   if (bx > F.bx1) F.bx1 = bx;
   if (by > F.by1) F.by1 = by;
+  if (s->type == T_TOWER) return;
+  if (ax < F.sx0) F.sx0 = ax;
+  if (ay < F.sy0) F.sy0 = ay;
+  if (bx > F.sx1) F.sx1 = bx;
+  if (by > F.sy1) F.sy1 = by;
+  int t = s->tool & 15;
+  len_t[t] += (float)(bx - ax + by - ay);
+  if (len_t[t] >= len_t[cur_l->main]) cur_l->main = (uint8_t)t;
 }
 static void add_layer(long off, int number, const pst_t *st) {
   if (F.n == F.cap) {
@@ -214,7 +233,8 @@ static void add_layer(long off, int number, const pst_t *st) {
     F.l = q;
     F.cap = cap;
   }
-  F.l[F.n] = (layer_t){ .off = off, .number = number, .z = -1, .st = *st };
+  F.l[F.n] = (layer_t){ .off = off, .number = number, .z = -1, .main = st->tool & 15, .st = *st };
+  memset(len_t, 0, sizeof len_t);
   cur_l = &F.l[F.n++];
 }
 static void read_colors(const char *p) {
@@ -253,7 +273,8 @@ static bool index_file(const char *rel, uint32_t gen) {
   F.n = 0;
   F.ncolor = 0;
   F.bx0 = F.by0 = 1e9f;
-  F.bx1 = F.by1 = -1e9f;
+  F.bx1 = F.by1 = F.sx1 = F.sy1 = -1e9f;
+  F.sx0 = F.sy0 = 1e9f;
   L.idx = -1;
   cur_l = NULL;
   static char buf[1 << 18];
@@ -336,6 +357,7 @@ static bool index_file(const char *rel, uint32_t gen) {
     return false;
   }
   if (F.bx0 > F.bx1) F.bx0 = F.by0 = 0, F.bx1 = F.by1 = GV_BED;
+  if (F.sx0 > F.sx1) F.sx0 = F.bx0, F.sy0 = F.by0, F.sx1 = F.bx1, F.sy1 = F.by1;
   float zl = 0;
   for (int i = 0; i < F.n; i++) {
     if (F.l[i].z < 0) F.l[i].z = zl;
@@ -406,19 +428,27 @@ static uint32_t seg_color(int tool, int type, bool ghost) {
   if (type == T_OUTER) c = l < 50 ? mix(c, 0xFFFFFF, 10) : mix(c, 0x000000, 70);
   else if (type == T_INFILL) c = mix(c, BG, 95);
   else if (type == T_SOLID) c = mix(c, BG, 45);
-  else if (type == T_SUPPORT) c = mix(c, 0xA99C8F, 170);
+  else if (type == T_SUPPORT || type == T_TOWER) c = mix(c, 0xA99C8F, 170);
   else if (l < 50) c = mix(c, 0xFFFFFF, 40);
   return ghost ? mix(c, BG, 205) : c;
 }
 
+static uint32_t *ziel = img; // wohin line() zeichnet
+static int zw = GV_PX, zh = GV_PX;
+static uint16_t *zmark, zschicht; // gesetzt: nicht malen, sondern die oberste Schicht je Bildpunkt merken
+static uint8_t *zton, zhell;
 static inline void put(int x, int y, uint32_t c, float cov) {
-  if ((unsigned)x >= GV_PX || (unsigned)y >= GV_PX || cov <= 0) return;
-  uint32_t *p = &img[y * GV_PX + x];
+  if ((unsigned)x >= (unsigned)zw || (unsigned)y >= (unsigned)zh || cov <= 0) return;
+  if (zmark) {
+    if (cov > 0.4f) zmark[y * zw + x] = zschicht, zton[y * zw + x] = zhell;
+    return;
+  }
+  uint32_t *p = &ziel[y * zw + x];
   *p = cov >= 0.99f ? c : mix(*p, c, (int)(cov * 256));
 }
 static void line(float x0, float y0, float x1, float y1, float hw, uint32_t c) {
-  float lim = GV_PX + 4;
-  if ((x0 < -4 && x1 < -4) || (y0 < -4 && y1 < -4) || (x0 > lim && x1 > lim) || (y0 > lim && y1 > lim)) return;
+  float limx = zw + 4, limy = zh + 4;
+  if ((x0 < -4 && x1 < -4) || (y0 < -4 && y1 < -4) || (x0 > limx && x1 > limx) || (y0 > limy && y1 > limy)) return;
   float dx = x1 - x0, dy = y1 - y0;
   bool steep = fabsf(dy) > fabsf(dx);
   if (steep) { float t; t = x0, x0 = y0, y0 = t; t = x1, x1 = y1, y1 = t; }
@@ -428,7 +458,7 @@ static void line(float x0, float y0, float x1, float y1, float hw, uint32_t c) {
   float a = x0 - ext, b = x1 + ext;
   int ia = (int)floorf(a), ib = (int)ceilf(b), r = (int)ceilf((hw + 0.5f) / k);
   if (ia < 0) ia = 0;
-  if (ib > GV_PX) ib = GV_PX;
+  if (ib > (steep ? zh : zw)) ib = steep ? zh : zw;
   for (int x = ia; x < ib; x++) {
     float cov_x = fminf(x + 1, b) - fmaxf(x, a);
     if (cov_x <= 0) continue;
@@ -681,19 +711,231 @@ void mesh_draw(const mesh_t *m, uint32_t *out, int size) {
   }
 }
 
+// ---------------------------------------------------------------- Räumliches Bild für die Startseite
+// Die Schichten werden von unten nach oben übereinander gezeichnet, dadurch verdecken sie sich von selbst richtig.
+// „fest“ enthält alles bis zur aktuellen Schicht und wächst mit, „oben“ merkt sich je Bildpunkt die oberste Schicht
+// des ganzen Teils: Was darüber liegt, ist noch nicht gedruckt und erscheint blass. Es wird doppelt so groß gezeichnet.
+#define SW (SZ_W * 2)
+#define SH_ (SZ_H * 2)
+#define KOPF_PLATZ 16             // Platz für den Druckkopf über dem Teil
+#define C30 0.8660254f
+static struct {
+  uint32_t gen;                   // Datei, zu der das Bild gehört
+  bool ok;
+  uint32_t *fest, *neu;
+  uint16_t *oben;
+  uint8_t *ton;
+  float s, ox, oy, m, hoch;       // Bildpunkte je mm, Ursprung, Rand der Platte, Schrittweite in mm
+  int bis;                        // bis zu dieser Schicht steckt alles in „fest“
+  int *stufe, nstufe;             // Schichten, die gezeichnet werden
+} B;
+static sz_info_t SI_;             // unter lk
+static uint32_t spub[SZ_W * SZ_H];
+
+static float sx(float x, float y) { return B.ox + ((x - F.sx0) - (F.sy1 - y)) * C30 * B.s; }
+static float sy(float x, float y, float z) { return B.oy + ((x - F.sx0) + (F.sy1 - y)) * 0.5f * B.s - z * B.s; }
+
+static void viereck(const float (*p)[2], uint32_t c) { // geglättet nur in x, das Bild wird ohnehin halbiert
+  float y0 = 1e9f, y1 = -1e9f;
+  for (int i = 0; i < 4; i++) y0 = fminf(y0, p[i][1]), y1 = fmaxf(y1, p[i][1]);
+  for (int y = (int)floorf(y0); y <= (int)y1; y++) {
+    float a = 1e9f, b = -1e9f, m = y + 0.5f;
+    for (int i = 0, j = 3; i < 4; j = i++) {
+      if ((p[i][1] > m) == (p[j][1] > m)) continue;
+      float x = p[i][0] + (m - p[i][1]) * (p[j][0] - p[i][0]) / (p[j][1] - p[i][1]);
+      a = fminf(a, x), b = fmaxf(b, x);
+    }
+    for (int x = (int)floorf(a); x < b; x++) put(x, y, c, fminf(x + 1, b) - fmaxf(x, a));
+  }
+}
+static void platte(void) {
+  float a = F.sx0 - B.m, b = F.sx1 + B.m, c = F.sy0 - B.m, d = F.sy1 + B.m, h = 7; // Dicke in Bildpunkten
+  const float o[4][2] = { { sx(a, d), sy(a, d, 0) }, { sx(b, d), sy(b, d, 0) }, { sx(b, c), sy(b, c, 0) }, { sx(a, c), sy(a, c, 0) } };
+  const float l[4][2] = { { o[3][0], o[3][1] }, { o[2][0], o[2][1] }, { o[2][0], o[2][1] + h }, { o[3][0], o[3][1] + h } };
+  const float r[4][2] = { { o[2][0], o[2][1] }, { o[1][0], o[1][1] }, { o[1][0], o[1][1] + h }, { o[2][0], o[2][1] + h } };
+  viereck(l, 0x3A3F3C);
+  viereck(r, 0x282B29);
+  viereck(o, 0x6D716E);
+  float w = fmaxf(b - a, d - c), st = w > 120 ? 20 : w > 50 ? 10 : 5; // Raster in mm
+  for (float x = a + st; x < b; x += st) line(sx(x, c), sy(x, c, 0), sx(x, d), sy(x, d, 0), 0.5f, 0x7B7F7C);
+  for (float y = c + st; y < d; y += st) line(sx(a, y), sy(a, y, 0), sx(b, y), sy(b, y, 0), 0.5f, 0x7B7F7C);
+}
+static uint32_t ton_farbe(uint32_t c, float seite, bool deck) { // Deckfläche heller, rechte Seite dunkler
+  int l = lum(c);
+  if (l < 60) c = mix(c, 0xFFFFFF, 34); // Schwarz bleibt auf der dunklen Platte erkennbar
+  if (deck) return mix(c, 0xFFFFFF, 58);
+  return mix(c, 0x000000, 18 + (int)(74 * seite));
+}
+// Die geladene Schicht zeichnen; alles = auch die Füllung (nur für die oberste)
+static void stapel(int idx, bool alles) {
+  float z = F.l[idx].z, hw = fmaxf(0.45f * B.s / 2, B.hoch * B.s / 2 + 0.35f);
+  static const uint32_t def[4] = { 0x2F7D45, 0x1565C0, 0xE0607A, 0xF2B705 };
+  for (int k = 0; k < 2; k++) // erst die Flächen, dann die Wände
+    for (int i = 0; i < L.n; i++) {
+      const seg_t *g = &L.s[i];
+      bool wand = g->type == T_OUTER || g->type == T_WALL || g->type == T_OTHER;
+      if (g->type == T_TOWER || wand != (k == 1) || (g->type == T_INFILL && !alles)) continue;
+      float dx = g->x1 - g->x0, dy = g->y1 - g->y0, q = dx * dx + dy * dy, seite = q > 0 ? dy * dy / q : 0;
+      bool deck = !wand || g->type == T_WALL;
+      uint32_t c = g->tool < F.ncolor ? F.color[g->tool] : def[g->tool & 3];
+      if (g->type == T_SUPPORT) c = mix(c, 0xB9BDB8, 150);
+      c = ton_farbe(c, seite, deck);
+      zhell = (uint8_t)(deck ? 214 : 176 - (int)(46 * seite));
+      line(sx(g->x0, g->y0), sy(g->x0, g->y0, z), sx(g->x1, g->y1), sy(g->x1, g->y1, z), hw, c);
+    }
+}
+static void sz_streifen(sz_info_t *o) { // Farbe je Bildpunkt des Zeitstrahls
+  for (int x = 0; x < SZ_STREIFEN; x++) {
+    int m = F.l[(int)((x + 0.5f) * F.n / SZ_STREIFEN)].main;
+    o->filament[x] = (uint8_t)m;
+  }
+  for (int i = 0; i < 16; i++) o->farbe[i] = i < F.ncolor ? F.color[i] : 0x9AA09B;
+}
+static bool sz_abbruch(uint32_t gen) {
+  sz_laeuft = true;
+  bool r = cancelled(gen);
+  sz_laeuft = false;
+  return r;
+}
+static bool sz_lesen(const char *path, uint32_t gen) {
+  sz_laeuft = true;
+  bool r = index_file(path, gen);
+  sz_laeuft = false;
+  return r;
+}
+static bool sz_anfang(void) {
+  if (!B.fest) {
+    B.fest = malloc(SW * SH_ * 4);
+    B.neu = malloc(SW * SH_ * 4);
+    B.oben = malloc(SW * SH_ * 2);
+    B.ton = malloc(SW * SH_);
+  }
+  free(B.stufe);
+  B.stufe = malloc((size_t)F.n * sizeof *B.stufe);
+  if (!B.fest || !B.neu || !B.oben || !B.ton || !B.stufe) return false;
+  float w = F.sx1 - F.sx0, d = F.sy1 - F.sy0, top = 0;
+  for (int i = 0; i < F.n; i++) top = fmaxf(top, F.l[i].z);
+  B.m = fmaxf(5, fmaxf(w, d) * 0.1f);
+  float bw = (w + d + 4 * B.m) * C30, bh = (w + d + 4 * B.m) * 0.5f, rand = B.m; // hinten verschwindet das Teil vor der Plattenkante
+  float hb = fmaxf(bh, bh - rand + top);
+  float f = fminf((SW - 24) / bw, (SH_ - 24 - KOPF_PLATZ) / hb);
+  B.s = f;
+  B.ox = SW / 2.f - (w - d) / 2 * C30 * f;
+  B.oy = SH_ - 16 - (w + d + 2 * B.m) * 0.5f * f;
+  if (hb * f < SH_ - 24 - KOPF_PLATZ) B.oy -= (SH_ - 24 - KOPF_PLATZ - hb * f) / 2; // flache Teile in die Mitte
+  B.nstufe = 0;
+  B.hoch = 0;
+  float letzte = -1e9f, schritt = 0.95f / f;
+  for (int i = 0; i < F.n; i++)
+    if (F.l[i].z - letzte >= schritt || i == F.n - 1) {
+      if (B.nstufe) B.hoch = fmaxf(B.hoch, fminf(F.l[i].z - letzte, 3 * schritt));
+      B.stufe[B.nstufe++] = i, letzte = F.l[i].z;
+    }
+  for (int y = 0; y < SH_; y++) { // Hintergrund, oben heller
+    uint32_t c = mix(0xFAFBF9, 0xDDE0DB, y * 256 / SH_);
+    for (int x = 0; x < SW; x++) B.fest[y * SW + x] = c;
+  }
+  memset(B.oben, 0, SW * SH_ * 2);
+  ziel = B.fest;
+  platte();
+  B.bis = -1;
+  return true;
+}
+static void sz_raus(int idx, bool fertig) {
+  static uint32_t aus[SZ_W * SZ_H];
+  for (int i = 0; i < SW * SH_; i++)
+    if (B.oben[i] > idx + 1 && !fertig) {
+      int t = B.ton[i];
+      B.neu[i] = mix(B.neu[i], (uint32_t)(t << 16 | t << 8 | t), 105);
+    }
+  for (int y = 0; y < SZ_H; y++)
+    for (int x = 0; x < SZ_W; x++) {
+      const uint32_t *p = &B.neu[2 * y * SW + 2 * x];
+      uint32_t a = p[0], b = p[1], c = p[SW], d = p[SW + 1], v = 0;
+      for (int k = 0; k <= 16; k += 8) v |= (((a >> k & 255) + (b >> k & 255) + (c >> k & 255) + (d >> k & 255) + 2) / 4) << k;
+      aus[y * SZ_W + x] = 0xFF000000u | v;
+    }
+  pthread_mutex_lock(&lk);
+  memcpy(spub, aus, sizeof spub);
+  sz_streifen(&SI_);
+  SI_.ok = true;
+  SI_.n = F.n;
+  SI_.idx = idx;
+  // nächster Farbwechsel
+  SI_.wechsel = 0;
+  for (int i = idx + 1; i < F.n && !SI_.wechsel; i++)
+    if (F.l[i].main != F.l[idx < 0 ? 0 : idx].main) SI_.wechsel = F.l[i].number, SI_.wechsel_filament = F.l[i].main;
+  SI_.seq++;
+  pthread_mutex_unlock(&lk);
+}
+// Auf den Stand der Schicht „number“ bringen; false = abgebrochen oder nicht möglich
+static bool sz_zeichnen(const char *path, uint32_t gen, int number, bool fertig) {
+  bool neu = !B.ok || B.gen != gen;
+  if (!sz_lesen(path, gen)) return false;
+  int idx = 0;
+  for (int i = 0; i < F.n; i++)
+    if (F.l[i].number <= number) idx = i;
+  bool leer = number <= 0 && !fertig; // noch keine Schicht gedruckt
+  if (fertig) idx = F.n - 1;
+  if (leer) idx = -1;
+  bool ok = true;
+  zw = SW, zh = SH_;
+  if (neu || idx < B.bis) {
+    B.ok = false;
+    if (!sz_anfang()) ok = false;
+    zmark = B.oben, zton = B.ton;
+    for (int k = 0; ok && k < B.nstufe; k++) {
+      if (sz_abbruch(gen)) ok = false;
+      else if (load_layer(B.stufe[k])) zschicht = (uint16_t)(B.stufe[k] + 1), stapel(B.stufe[k], false);
+    }
+    zmark = NULL;
+    B.ok = ok;
+    B.gen = gen;
+  }
+  ziel = B.fest;
+  for (int k = 0; ok && k < B.nstufe && B.stufe[k] <= idx; k++) {
+    if (B.stufe[k] <= B.bis) continue;
+    if (sz_abbruch(gen)) ok = false;
+    else if (load_layer(B.stufe[k])) stapel(B.stufe[k], false), B.bis = B.stufe[k];
+  }
+  if (ok) {
+    memcpy(B.neu, B.fest, SW * SH_ * 4);
+    ziel = B.neu;
+    if (idx >= 0 && load_layer(idx)) stapel(idx, !fertig);
+    sz_raus(idx < 0 ? -1 : idx, fertig);
+  }
+  ziel = img;
+  zw = zh = GV_PX;
+  return ok;
+}
+static void sz_duese(void) { // Düse über dem Teil, nur alle paar hundert ms
+  live_t v = live_get();
+  float z = 0;
+  pthread_mutex_lock(&lk);
+  int idx = SI_.idx;
+  pthread_mutex_unlock(&lk);
+  bool da = v.ok && idx >= 0 && idx < F.n && v.x > F.sx0 - B.m && v.x < F.sx1 + B.m && v.y > F.sy0 - B.m && v.y < F.sy1 + B.m;
+  if (da) z = F.l[idx].z;
+  pthread_mutex_lock(&lk);
+  SI_.duese = da;
+  if (da) SI_.dx = sx(v.x, v.y) / 2, SI_.dy = sy(v.x, v.y, z) / 2;
+  pthread_mutex_unlock(&lk);
+}
+
 // ---------------------------------------------------------------- Thread
 static void *worker(void *arg) {
   (void)arg;
   setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10); // Klipper und die Bedienung gehen vor
-  uint32_t gen = 0;
+  uint32_t gen = 0, kaputt = 0; // kaputt: Datei ohne lesbare Schichten, nicht bei jeder Schicht neu versuchen
   bool ready = false;
   for (;;) {
     pthread_mutex_lock(&lk);
-    if (!R.mesh && !R.dirty && R.gen == gen) {
-      if (R.open && ready && R.live) {
+    bool sz_an = Z.path[0] && !R.open && !Z.ruhe;
+    if (!R.mesh && !R.dirty && R.gen == gen && !(sz_an && Z.dirty)) {
+      if ((R.open && ready && R.live) || sz_an) {
         struct timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
-        ts.tv_nsec += 250000000;
+        ts.tv_nsec += sz_an ? 700000000 : 250000000;
         if (ts.tv_nsec >= 1000000000) ts.tv_sec++, ts.tv_nsec -= 1000000000;
         pthread_cond_timedwait(&cv, &lk, &ts);
       } else pthread_cond_wait(&cv, &lk);
@@ -705,6 +947,12 @@ static void *worker(void *arg) {
     snprintf(path, sizeof path, "%s", R.path);
     gen = R.gen;
     R.mesh = R.dirty = false;
+    char zp[160];
+    snprintf(zp, sizeof zp, "%s", open || Z.ruhe ? "" : Z.path);
+    int zn = Z.number;
+    uint32_t zg = Z.gen;
+    bool zd = Z.dirty && zp[0], zf = Z.fertig;
+    if (zd) Z.dirty = false;
     pthread_mutex_unlock(&lk);
 
     if (want_mesh) {
@@ -721,6 +969,7 @@ static void *worker(void *arg) {
         free(L.s);
         memset(&L, 0, sizeof L);
         L.idx = -1;
+        if (zd) goto szene;
         continue;
       }
       L.idx = -1;
@@ -739,7 +988,20 @@ static void *worker(void *arg) {
       I.state = 1;
       pthread_mutex_unlock(&lk);
     }
-    if (!open || !ready) continue;
+    if (!open) {
+    szene:
+      if (zd && zg != kaputt && !sz_zeichnen(zp, zg, zn, zf)) { // nur durch eine geöffnete Ansicht unterbrochen: später noch einmal
+        pthread_mutex_lock(&lk);
+        if (Z.gen == zg) {
+          if (R.open) Z.dirty = true;
+          else kaputt = zg;
+        }
+        pthread_mutex_unlock(&lk);
+      }
+      if (zp[0] && B.ok && B.gen == zg && !strcmp(F.path, zp) && F.n && !zf) sz_duese();
+      continue;
+    }
+    if (!ready) continue;
     if (live) {
       if (live_step(dirty, zoom, zx, zy) || !dirty) continue;
     }
@@ -798,6 +1060,35 @@ void gv_zoom(float x, float y) {
     R.zy = V.cy - (y - GV_PX / 2.0f) / V.sc;
     R.dirty = true;
   });
+}
+void sz_zeige(const char *path, int number, bool fertig) {
+  bool gleich;
+  READ(gleich = !strcmp(path, Z.path) && number == Z.number && fertig == Z.fertig);
+  if (gleich) return; // sonst würde der Thread bei jeder Anzeige geweckt
+  LOCKED({
+    if (path[0]) start();
+    if (strcmp(path, Z.path)) {
+      snprintf(Z.path, sizeof Z.path, "%s", path);
+      Z.gen++;
+      Z.dirty = true;
+      SI_.ok = SI_.duese = false;
+      SI_.seq++;
+    }
+    if (number != Z.number || fertig != Z.fertig) Z.dirty = true;
+    Z.number = number;
+    Z.fertig = fertig;
+  });
+}
+void sz_ruhe(bool an) {
+  bool gleich;
+  READ(gleich = Z.ruhe == an);
+  if (!gleich) LOCKED(Z.ruhe = an);
+}
+void sz_info(sz_info_t *o) { READ(*o = SI_); }
+bool sz_bild(uint32_t *dst) {
+  bool r;
+  READ({ r = SI_.ok; if (r) memcpy(dst, spub, sizeof spub); });
+  return r;
 }
 void gv_info(gv_info_t *o) { READ(*o = I); }
 int gv_find(int number) {

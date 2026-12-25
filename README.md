@@ -8,7 +8,7 @@ A custom touchscreen UI for the **Snapmaker U1** – a **Codegulasch** project i
 
 | Print | Files | PrintDock jobs |
 |---|---|---|
-| ![Print](docs/bilder/11-druck.png) | ![Files](docs/bilder/51-dateien.png) | ![PrintDock](docs/bilder/53-printdock.png) |
+| ![Print](docs/bilder/b1-start-druck.png) | ![Files](docs/bilder/51-dateien.png) | ![PrintDock](docs/bilder/53-printdock.png) |
 | **Prepare print** | **Filament** | **Tune print** |
 | ![Prepare](docs/bilder/60-druck-vorbereiten.png) | ![Filament](docs/bilder/55-filament-pd.png) | ![Tune](docs/bilder/57-druck-anpassen.png) |
 
@@ -20,7 +20,7 @@ A custom touchscreen UI for the **Snapmaker U1** – a **Codegulasch** project i
 
 Details:
 
-- **Print:** progress, time left and finish time, layer, all four nozzles and the bed. Pause, resume, cancel (with confirmation). When idle: preheat PLA/PETG, cool down.
+- **Print:** the part grows in 3D as it prints, with progress, time left and finish time, a timeline showing color changes and pauses, all four toolheads with their spools, and the bed. Pause, resume, cancel (with confirmation). When idle: preheat PLA/PETG, cool down.
 - **Filament:** slots T0–T3 with material, colour, vendor and – if the RFID tag provides it – remaining weight. **Set filament** (material, vendor, variant, colour – like the Snapmaker UI, stored in the printer), switch tools. Locked for official Snapmaker-tagged spools and while printing.
 - **Controls:** jog axes (0.1 / 1 / 10 / 50 mm), home, preheat, part fan, motors off. Locked while printing.
 - **Print finished:** card with picture, time and filament used; "plate is clear" and "start next" go straight to PrintDock.
