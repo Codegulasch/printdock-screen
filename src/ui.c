@@ -8,26 +8,27 @@
 #include <unistd.h>
 #include "config.h"
 #include "data.h"
+#include "bild.h"
 #include "display.h"
+#include "farben.h"
 #include "gview.h"
 #include "http.h"
 #include "moonraker.h"
 #include "state.h"
 
-// ---------------------------------------------------------------- Design „Kunststoffzeugs“ (hell)
+// ---------------------------------------------------------------- Gemeinsames Design (hell), Farben siehe farben.h
 
-#define C_WERKBANK 0xFBF6EF
-#define C_FLAECHE 0xFFFFFF
-#define C_TINTE 0x211A16
-#define C_GED 0x5A4E46
-#define C_LINIE 0xCDBFB1
-#define C_LAUCH 0x2F7D45
-#define C_LAUCH_DUNKEL 0x266A3A
-#define C_EIGELB 0xF2B705
-#define C_SCHINKEN 0xE0607A
-#define C_SCHINKEN_TEXT 0xB3263E
-#define C_MAYO 0xEAD8A4
-#define C_SPUR 0xEFE6DA
+#define C_GRUND F_GRUND
+#define C_FLAECHE F_FLAECHE
+#define C_TINTE F_TINTE
+#define C_MATT F_MATT
+#define C_LINIE F_LINIE
+#define C_SPUR F_SPUR
+#define C_GUT F_GUT            // Status: läuft, in Ordnung (unabhängig vom Akzent)
+#define C_WARN F_WARNUNG       // Status: wartet, knapp
+#define C_FEHL F_STOERUNG      // Status: Störung
+#define C_AKZENT g_akz.akzent  // Knöpfe, Fortschritt, Auswahl (Einstellung „Akzentfarbe“)
+#define C_DUNKEL g_akz.dunkel  // Leiste links, Kopfzeilen
 
 #define ICON_HOME "\xEF\x80\x95"     // f015
 #define ICON_SPOOL "\xEF\x86\x92"    // f192
@@ -53,59 +54,62 @@
 #define ICON_REFRESH "\xEF\x80\xA1"  // f021
 #define ICON_PLAY "\xEF\x81\x8B"     // f04b
 
-LV_IMAGE_DECLARE(img_zeichen_20);
+LV_IMAGE_DECLARE(sym_home);
+LV_IMAGE_DECLARE(sym_spule);
+LV_IMAGE_DECLARE(sym_liste);
+LV_IMAGE_DECLARE(sym_bewegen);
+LV_IMAGE_DECLARE(sym_wartung);
+LV_IMAGE_DECLARE(sym_regler);
+LV_IMAGE_DECLARE(sym_hoch);
+LV_IMAGE_DECLARE(sym_runter);
+LV_IMAGE_DECLARE(sym_links);
+LV_IMAGE_DECLARE(sym_rechts);
 LV_IMAGE_DECLARE(img_logo_360);
 
 static lv_color_t C(uint32_t c) { return lv_color_hex(c); }
 
-static lv_style_t st_card, st_btn, st_btn_pr, st_btn_go, st_btn_go_pr, st_btn_red, st_btn_dis, st_chip;
+static lv_style_t st_card, st_btn, st_btn_pr, st_btn_go, st_btn_go_pr, st_btn_red, st_btn_dis, st_btn_weiss, st_chip;
 
 static void styles_init(void) {
   lv_style_init(&st_card);
   lv_style_set_bg_color(&st_card, C(C_FLAECHE));
   lv_style_set_bg_opa(&st_card, LV_OPA_COVER);
-  lv_style_set_border_color(&st_card, C(C_LINIE));
-  lv_style_set_border_width(&st_card, 1);
-  lv_style_set_radius(&st_card, 12);
+  lv_style_set_radius(&st_card, 8);
   lv_style_set_pad_all(&st_card, 0);
   lv_style_set_clip_corner(&st_card, true);
 
   lv_style_init(&st_btn);
   lv_style_set_bg_color(&st_btn, C(C_FLAECHE));
   lv_style_set_bg_opa(&st_btn, LV_OPA_COVER);
-  lv_style_set_border_color(&st_btn, C(C_LINIE));
-  lv_style_set_border_width(&st_btn, 1);
-  lv_style_set_radius(&st_btn, 10);
+  lv_style_set_radius(&st_btn, 8);
   lv_style_set_text_color(&st_btn, C(C_TINTE));
-  lv_style_set_text_font(&st_btn, &kz_text_12b);
+  lv_style_set_text_font(&st_btn, &kz_13b);
   lv_style_init(&st_btn_pr);
   lv_style_set_bg_color(&st_btn_pr, C(C_SPUR));
 
   lv_style_init(&st_btn_go);
-  lv_style_set_bg_color(&st_btn_go, C(C_LAUCH));
-  lv_style_set_border_color(&st_btn_go, C(C_LAUCH));
+  lv_style_set_bg_color(&st_btn_go, C(C_AKZENT));
   lv_style_set_text_color(&st_btn_go, C(0xFFFFFF));
   lv_style_init(&st_btn_go_pr);
-  lv_style_set_bg_color(&st_btn_go_pr, C(C_LAUCH_DUNKEL));
+  lv_style_set_bg_color(&st_btn_go_pr, C(C_DUNKEL));
 
   lv_style_init(&st_btn_red);
-  lv_style_set_bg_color(&st_btn_red, C(C_SCHINKEN));
-  lv_style_set_border_color(&st_btn_red, C(C_SCHINKEN));
-  lv_style_set_text_color(&st_btn_red, C(C_TINTE));
+  lv_style_set_text_color(&st_btn_red, C(C_FEHL));
+
+  lv_style_init(&st_btn_weiss);
+  lv_style_set_bg_color(&st_btn_weiss, C(C_GRUND));
 
   lv_style_init(&st_btn_dis);
   lv_style_set_opa(&st_btn_dis, LV_OPA_40);
 
   lv_style_init(&st_chip);
-  lv_style_set_bg_color(&st_chip, C(C_WERKBANK));
+  lv_style_set_bg_color(&st_chip, C(C_GRUND));
   lv_style_set_bg_opa(&st_chip, LV_OPA_COVER);
-  lv_style_set_border_color(&st_chip, C(C_LINIE));
-  lv_style_set_border_width(&st_chip, 1);
-  lv_style_set_radius(&st_chip, LV_RADIUS_CIRCLE);
-  lv_style_set_pad_hor(&st_chip, 6);
-  lv_style_set_pad_ver(&st_chip, 1);
-  lv_style_set_text_font(&st_chip, &kz_mono_10);
-  lv_style_set_text_color(&st_chip, C(C_GED));
+  lv_style_set_radius(&st_chip, 6);
+  lv_style_set_pad_hor(&st_chip, 8);
+  lv_style_set_pad_ver(&st_chip, 3);
+  lv_style_set_text_font(&st_chip, &kz_12);
+  lv_style_set_text_color(&st_chip, C(C_MATT));
 }
 
 // ---------------------------------------------------------------- Bausteine
@@ -144,19 +148,26 @@ static lv_obj_t *col(lv_obj_t *parent, int gap) {
   return o;
 }
 
+// Weiße Knöpfe auf weißem Kasten wären unsichtbar, dort sind sie grau
+static bool auf_weiss(lv_obj_t *o) {
+  for (; o; o = lv_obj_get_parent(o))
+    if (lv_obj_get_style_bg_opa(o, 0) > LV_OPA_50) return lv_color_to_u32(lv_obj_get_style_bg_color(o, 0)) == lv_color_to_u32(C(C_FLAECHE));
+  return false;
+}
 typedef enum { B_NORMAL, B_GO, B_RED } btn_kind_t;
 static lv_obj_t *button(lv_obj_t *parent, const char *txt, btn_kind_t kind, lv_event_cb_t cb, void *ud) {
   lv_obj_t *b = lv_obj_create(parent);
   lv_obj_remove_style_all(b);
   lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_style(b, &st_btn, 0);
+  if (auf_weiss(parent)) lv_obj_add_style(b, &st_btn_weiss, 0);
   lv_obj_add_style(b, &st_btn_pr, LV_STATE_PRESSED);
   if (kind == B_GO) {
     lv_obj_add_style(b, &st_btn_go, 0);
     lv_obj_add_style(b, &st_btn_go_pr, LV_STATE_PRESSED);
   } else if (kind == B_RED) lv_obj_add_style(b, &st_btn_red, 0);
   lv_obj_add_style(b, &st_btn_dis, LV_STATE_DISABLED);
-  lv_obj_set_height(b, 40);
+  lv_obj_set_height(b, 44);
   lv_obj_t *l = lv_label_create(b);
   lv_label_set_text(l, txt);
   lv_obj_center(l);
@@ -178,47 +189,59 @@ static lv_obj_t *bar(lv_obj_t *parent, int h) {
   lv_obj_set_height(b, h);
   lv_obj_set_style_bg_color(b, C(C_SPUR), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_PART_MAIN);
-  lv_obj_set_style_border_color(b, C(C_LINIE), LV_PART_MAIN);
-  lv_obj_set_style_border_width(b, 1, LV_PART_MAIN);
   lv_obj_set_style_radius(b, h / 2, LV_PART_MAIN);
-  lv_obj_set_style_bg_color(b, C(C_LAUCH), LV_PART_INDICATOR);
+  lv_obj_set_style_bg_color(b, C(C_AKZENT), LV_PART_INDICATOR);
   lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_PART_INDICATOR);
   lv_obj_set_style_radius(b, h / 2, LV_PART_INDICATOR);
   lv_bar_set_range(b, 0, 1000);
   return b;
 }
-static lv_obj_t *overline(lv_obj_t *parent, const char *txt) { return label(parent, txt, &kz_mono_10, C_LAUCH); }
+static lv_obj_t *overline(lv_obj_t *parent, const char *txt) { return label(parent, txt, &kz_13b, C_MATT); }
 
-// Akzentkante oben (Design-Regel: Akzente nur oben, nie links)
-static lv_obj_t *top_edge(lv_obj_t *cardobj) {
-  lv_obj_t *e = box(cardobj);
-  lv_obj_set_size(e, lv_pct(100), 3);
-  lv_obj_set_style_bg_color(e, C(C_LAUCH), 0);
-  lv_obj_set_style_bg_opa(e, LV_OPA_COVER, 0);
-  lv_obj_add_flag(e, LV_OBJ_FLAG_IGNORE_LAYOUT);
-  lv_obj_align(e, LV_ALIGN_TOP_MID, 0, 0);
-  return e;
+// Zustand: Farbe und Form, damit er auch ohne Farbe erkennbar ist
+typedef enum { Z_KEIN, Z_LAEUFT, Z_WARTET, Z_FREI, Z_STOERUNG } zustand_t;
+static void zustand_zeigen(lv_obj_t *l, zustand_t z) {
+  static const char *zeichen[] = { "", ICON_PLAY, "\xEF\x81\x8C", "", ICON_WARN };
+  static const uint32_t farbe[] = { C_MATT, C_GUT, C_WARN, C_MATT, C_FEHL };
+  lv_label_set_text_static(l, zeichen[z]);
+  lv_obj_set_style_text_color(l, C(farbe[z]), 0);
+  lv_obj_set_style_border_width(l, z == Z_FREI ? 3 : 0, 0);
+  lv_obj_set_style_border_color(l, C(C_MATT), 0);
+  lv_obj_set_style_radius(l, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_size(l, z == Z_FREI ? 14 : LV_SIZE_CONTENT, z == Z_FREI ? 14 : LV_SIZE_CONTENT);
+  if (z == Z_KEIN) lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
+  else lv_obj_remove_flag(l, LV_OBJ_FLAG_HIDDEN);
+}
+// Dunkle Kopfzeile der Vollbild-Ansichten; gibt die Überschrift zurück
+static lv_obj_t *kopf(lv_obj_t *root, const char *title, lv_event_cb_t zu) {
+  lv_obj_t *head = box(root);
+  lv_obj_set_size(head, lv_pct(100), 44);
+  lv_obj_set_style_bg_color(head, C(C_DUNKEL), 0);
+  lv_obj_set_style_bg_opa(head, LV_OPA_COVER, 0);
+  lv_obj_set_style_pad_left(head, 14, 0);
+  lv_obj_t *t = label(head, title, &kz_18b, 0xFFFFFF);
+  lv_obj_set_width(t, zu ? 404 : 450);
+  lv_label_set_long_mode(t, LV_LABEL_LONG_DOT);
+  lv_obj_align(t, LV_ALIGN_LEFT_MID, 0, 0);
+  if (zu) {
+    lv_obj_t *x = box(head);
+    lv_obj_add_flag(x, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(x, zu, LV_EVENT_CLICKED, NULL);
+    lv_obj_set_size(x, 52, 44);
+    lv_obj_align(x, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_center(label(x, ICON_CLOSE, &kz_icons_22, 0xFFFFFF));
+  }
+  return t;
 }
 
 // ---------------------------------------------------------------- Rahmen
 
-static lv_obj_t *scr, *rail_btn[PAGE_COUNT], *page[PAGE_COUNT], *title_lbl, *status_lbl, *ic_cam, *ic_wifi, *ic_prn, *toast_lbl;
+static lv_obj_t *scr, *rail_btn[PAGE_COUNT], *page[PAGE_COUNT], *title_lbl, *title_ic, *status_lbl, *ic_cam, *ic_wifi, *ic_prn, *toast_lbl;
 static page_t cur_page = PAGE_START;
 static int exit_code;
 static uint32_t last_rev = 0xFFFFFFFF;
-static const char *page_titles[PAGE_COUNT] = { "Druck", "Filament", "Aufträge", "Steuerung", "Wartung", "Einstellungen" };
-static const char *page_icons[PAGE_COUNT] = { ICON_HOME, ICON_SPOOL, ICON_LIST, ICON_MOVE, ICON_WRENCH, ICON_COG };
-
-static void stripe(lv_obj_t *parent) {
-  static const uint32_t cols[4] = { C_MAYO, C_LAUCH, C_EIGELB, C_SCHINKEN };
-  for (int i = 0; i < 4; i++) {
-    lv_obj_t *s = box(parent);
-    lv_obj_set_size(s, lv_pct(100), 2);
-    lv_obj_set_pos(s, 0, i * 2);
-    lv_obj_set_style_bg_color(s, C(cols[i]), 0);
-    lv_obj_set_style_bg_opa(s, LV_OPA_COVER, 0);
-  }
-}
+static const char *page_titles[PAGE_COUNT] = { "Druck", "Filament", "Aufträge", "Steuern", "Wartung", "Einstellungen" };
+static const lv_image_dsc_t *page_icons[PAGE_COUNT] = { &sym_home, &sym_spule, &sym_liste, &sym_bewegen, &sym_wartung, &sym_regler };
 
 static lv_timer_t *toast_timer;
 static void toast_hide(lv_timer_t *t) {
@@ -301,8 +324,8 @@ static void confirm_ex(const char *title, const char *text, const char *ok, btn_
   lv_obj_set_style_pad_all(c, 16, 0);
   lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(c, 8, 0);
-  label(c, title, &kz_disp_16, C_TINTE);
-  lv_obj_t *t = label(c, text, &kz_text_12, C_GED);
+  label(c, title, &kz_18b, C_TINTE);
+  lv_obj_t *t = label(c, text, &kz_13, C_MATT);
   lv_obj_set_width(t, lv_pct(100));
   lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
   lv_obj_t *r = row(c, 8);
@@ -338,27 +361,12 @@ static lv_obj_t *ov_open(int kind, const char *title, bool with_foot) {
   OV.root = box(lv_layer_top());
   lv_obj_add_flag(OV.root, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_size(OV.root, lv_pct(100), lv_pct(100));
-  lv_obj_set_style_bg_color(OV.root, C(C_WERKBANK), 0);
+  lv_obj_set_style_bg_color(OV.root, C(C_GRUND), 0);
   lv_obj_set_style_bg_opa(OV.root, LV_OPA_COVER, 0);
-  stripe(OV.root);
-  lv_obj_t *head = box(OV.root);
-  lv_obj_set_pos(head, 0, 8);
-  lv_obj_set_size(head, lv_pct(100), 38);
-  lv_obj_set_style_pad_hor(head, 10, 0);
-  lv_obj_set_style_border_color(head, C(C_LINIE), 0);
-  lv_obj_set_style_border_width(head, 1, 0);
-  lv_obj_set_style_border_side(head, LV_BORDER_SIDE_BOTTOM, 0);
-  OV.title = label(head, title, &kz_disp_16, C_TINTE);
-  lv_obj_set_width(OV.title, 400);
-  lv_label_set_long_mode(OV.title, LV_LABEL_LONG_DOT);
-  lv_obj_align(OV.title, LV_ALIGN_LEFT_MID, 0, 0);
-  lv_obj_t *x = button(head, ICON_CLOSE, B_NORMAL, ov_close, NULL);
-  lv_obj_set_size(x, 40, 30);
-  lv_obj_set_style_text_font(lv_obj_get_child(x, 0), &kz_icons_14, 0);
-  lv_obj_align(x, LV_ALIGN_RIGHT_MID, 0, 0);
+  OV.title = kopf(OV.root, title, ov_close);
   OV.body = col(OV.root, 6);
-  lv_obj_set_pos(OV.body, 0, 46);
-  lv_obj_set_size(OV.body, lv_pct(100), 320 - 46 - (with_foot ? 54 : 0));
+  lv_obj_set_pos(OV.body, 0, 44);
+  lv_obj_set_size(OV.body, lv_pct(100), 320 - 44 - (with_foot ? 56 : 0));
   lv_obj_set_style_pad_hor(OV.body, 12, 0);
   lv_obj_set_style_pad_ver(OV.body, 8, 0);
   lv_obj_add_flag(OV.body, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE); // klickbar, sonst greift das Wischen nur über Knöpfen
@@ -366,12 +374,8 @@ static lv_obj_t *ov_open(int kind, const char *title, bool with_foot) {
   OV.foot = NULL;
   if (with_foot) {
     OV.foot = row(OV.root, 8);
-    lv_obj_set_pos(OV.foot, 0, 320 - 52);
-    lv_obj_set_style_pad_hor(OV.foot, 10, 0);
-    lv_obj_set_style_pad_top(OV.foot, 6, 0);
-    lv_obj_set_style_border_color(OV.foot, C(C_LINIE), 0);
-    lv_obj_set_style_border_width(OV.foot, 1, 0);
-    lv_obj_set_style_border_side(OV.foot, LV_BORDER_SIDE_TOP, 0);
+    lv_obj_set_pos(OV.foot, 0, 320 - 54);
+    lv_obj_set_style_pad_hor(OV.foot, 12, 0);
   }
   return OV.body;
 }
@@ -384,8 +388,8 @@ static lv_obj_t *kv(lv_obj_t *parent, const char *k, const char *v) {
   lv_obj_set_style_border_width(r, 1, 0);
   lv_obj_set_style_border_side(r, LV_BORDER_SIDE_BOTTOM, 0);
   lv_obj_set_style_pad_bottom(r, 4, 0);
-  label(r, k, &kz_text_12, C_GED);
-  lv_obj_t *l = label(r, v, &kz_text_12b, C_TINTE);
+  label(r, k, &kz_13, C_MATT);
+  lv_obj_t *l = label(r, v, &kz_13b, C_TINTE);
   lv_obj_set_style_max_width(l, 270, 0);
   lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
   return l;
@@ -396,10 +400,8 @@ static lv_obj_t *thumb_box(lv_obj_t *parent, const thumb_t *t, int size, const c
   lv_obj_t *b = box(parent);
   lv_obj_set_size(b, size, size);
   lv_obj_set_style_radius(b, 8, 0);
-  lv_obj_set_style_bg_color(b, C(C_WERKBANK), 0);
+  lv_obj_set_style_bg_color(b, C(C_GRUND), 0);
   lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-  lv_obj_set_style_border_color(b, C(C_LINIE), 0);
-  lv_obj_set_style_border_width(b, 1, 0);
   lv_obj_set_style_clip_corner(b, true, 0);
   if (t && t->ok) {
     lv_obj_t *im = lv_image_create(b);
@@ -430,14 +432,14 @@ static lv_obj_t *list_item(lv_obj_t *parent, const thumb_t *t, const char *icon,
   lv_obj_t *tc = col(c, 1);
   lv_obj_set_flex_grow(tc, 1);
   lv_obj_set_height(tc, LV_SIZE_CONTENT);
-  lv_obj_t *n = label(tc, title, &kz_text_14b, C_TINTE);
+  lv_obj_t *n = label(tc, title, &kz_15b, C_TINTE);
   lv_obj_set_width(n, lv_pct(100));
   lv_label_set_long_mode(n, LV_LABEL_LONG_DOT);
-  lv_obj_t *s = label(tc, sub, &kz_text_12, C_GED);
+  lv_obj_t *s = label(tc, sub, &kz_13, C_MATT);
   lv_obj_set_width(s, lv_pct(100));
   lv_label_set_long_mode(s, LV_LABEL_LONG_DOT);
   if (meta && *meta) {
-    lv_obj_t *m = label(tc, meta, &kz_mono_10, meta_color);
+    lv_obj_t *m = label(tc, meta, &kz_12, meta_color);
     lv_obj_set_width(m, lv_pct(100));
     lv_label_set_long_mode(m, LV_LABEL_LONG_DOT);
   }
@@ -483,7 +485,7 @@ static void alarm_show(bool red, const char *title, const char *text) {
   if (!g_cfg.alarm) return;
   ui_wake();
   if (AL.root) lv_obj_delete(AL.root);
-  AL.c0 = red ? 0xB3263E : C_EIGELB;
+  AL.c0 = red ? C_FEHL : 0xF2B705;
   AL.c1 = red ? 0x6E1022 : 0xFFE07A;
   AL.since = lv_tick_get();
   AL.still = false;
@@ -499,15 +501,20 @@ static void alarm_show(bool red, const char *title, const char *text) {
   lv_obj_add_flag(AL.root, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(AL.root, alarm_cb, LV_EVENT_CLICKED, NULL);
   label(AL.root, ICON_WARN, &kz_icons_22, fg);
-  lv_obj_t *t = label(AL.root, title, &kz_disp_30, fg);
+  lv_obj_t *t = label(AL.root, title, &kz_30b, fg);
   lv_obj_set_width(t, lv_pct(100));
   lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
-  t = label(AL.root, text, &kz_text_14b, fg);
+  t = label(AL.root, text, &kz_15b, fg);
   lv_obj_set_width(t, lv_pct(100));
   lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
   lv_obj_set_style_max_height(t, 110, 0);
   lv_obj_set_style_margin_bottom(t, 8, 0);
-  label(AL.root, "Antippen zum Quittieren", &kz_text_12, fg);
+  lv_obj_t *ab = box(AL.root); // die ganze Fläche nimmt die Berührung an
+  lv_obj_set_size(ab, lv_pct(100), 50);
+  lv_obj_set_style_radius(ab, 8, 0);
+  lv_obj_set_style_bg_color(ab, C(C_FLAECHE), 0);
+  lv_obj_set_style_bg_opa(ab, LV_OPA_COVER, 0);
+  lv_obj_center(label(ab, "Verstanden", &kz_15b, red ? C_FEHL : C_TINTE));
   lv_anim_t a;
   lv_anim_init(&a);
   lv_anim_set_var(&a, AL.root);
@@ -539,15 +546,20 @@ static bool alarm_tick(const state_t *st) {
 static struct {
   lv_obj_t *busy, *idle, *problem;
   // Druck läuft
-  lv_obj_t *swatch, *swatch_tool, *ov, *name, *sub, *pct, *eta, *bar, *layer, *btn_pause;
+  lv_obj_t *name, *sub, *pct, *eta, *fin, *bar, *layer, *btn_pause, *bild;
+  bild_t *b;
+  uint32_t b_farbe;
+  int b_voll;
+  const void *b_quelle;
+  char b_datei[128];
   // Bereit
-  lv_obj_t *idle_ov, *idle_title, *idle_sub;
+  lv_obj_t *idle_title, *idle_sub;
   // Temperaturen (in beiden Zuständen)
   lv_obj_t *temps_busy, *temps_idle;
-  lv_obj_t *t_card[2][5], *t_val[2][5], *t_lbl[2][5], *t_edge[2][5];
+  lv_obj_t *t_card[2][5], *t_val[2][5], *t_lbl[2][5];
   // Problem
   lv_obj_t *prob_title, *prob_text;
-  lv_obj_t *light_busy, *light_idle, *cam_busy, *cam_idle, *pause_note;
+  lv_obj_t *light_busy, *light_idle, *cam_busy, *cam_idle;
 } S;
 
 static void light_cb(lv_event_t *e) {
@@ -591,7 +603,7 @@ static void cam_open(lv_event_t *e) {
   lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   CAM.obj = lv_image_create(b);
-  CAM.lbl = label(b, "Bild wird geladen …", &kz_text_12, C_GED);
+  CAM.lbl = label(b, "Bild wird geladen …", &kz_13, C_MATT);
   if (CAM.img && CAM.img->ok) {
     lv_image_set_src(CAM.obj, &CAM.img->dsc);
     lv_obj_add_flag(CAM.lbl, LV_OBJ_FLAG_HIDDEN);
@@ -746,7 +758,7 @@ static void ob_show(const state_t *st) {
   if (!(OV.root && OV.kind == 9)) return;
   for (int i = 0; i < OB.n && i < st->nobj; i++) {
     bool ex = st->obj[i].excluded, cur = !ex && !strcmp(st->cur_obj, st->obj[i].name);
-    uint32_t c = ex ? C_LINIE : cur ? C_LAUCH : C_EIGELB;
+    uint32_t c = ex ? C_LINIE : cur ? C_AKZENT : C_WARN;
     if (OB.rect[i]) {
       lv_obj_set_style_bg_color(OB.rect[i], C(c), 0);
       lv_obj_set_style_bg_opa(OB.rect[i], ex ? LV_OPA_40 : LV_OPA_80, 0);
@@ -764,6 +776,7 @@ static void objects_open(lv_event_t *e) {
   lv_obj_t *b = ov_open(9, "Teil überspringen", false);
   memset(&OB, 0, sizeof OB);
   lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
+  lv_obj_set_style_pad_column(b, 10, 0);
   lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
   // Draufsicht der Druckplatte
   lv_obj_t *map = card(b);
@@ -797,7 +810,7 @@ static void objects_open(lv_event_t *e) {
     char nm[64], num[8];
     ob_short(st.obj[i].name, nm, sizeof nm);
     snprintf(num, sizeof num, "%d", i + 1);
-    lv_obj_t *nl = label(rc, num, &kz_mono_10, C_TINTE);
+    lv_obj_t *nl = label(rc, num, &kz_12, C_TINTE);
     lv_obj_center(nl);
     lv_obj_t *it = card(list);
     lv_obj_set_size(it, lv_pct(100), 40);
@@ -809,10 +822,10 @@ static void objects_open(lv_event_t *e) {
     lv_obj_add_event_cb(it, ob_pick, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     char t[72];
     snprintf(t, sizeof t, "%d  %s", i + 1, nm);
-    lv_obj_t *l = label(it, t, &kz_text_12b, C_TINTE);
+    lv_obj_t *l = label(it, t, &kz_13b, C_TINTE);
     lv_obj_set_flex_grow(l, 1);
     lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
-    OB.tag[i] = label(it, "", &kz_mono_10, C_GED);
+    OB.tag[i] = label(it, "", &kz_12, C_MATT);
     OB.item[i] = it;
   }
   ob_show(&st);
@@ -870,7 +883,7 @@ static void pl_open(lv_event_t *e) {
   state_lock();
   PL.layer = g_state.pause_layer ? g_state.pause_layer : g_state.layer + 10;
   state_unlock();
-  lv_obj_t *t = label(b, "Der Druck hält vor dieser Schicht an, zum Beispiel um Magnete oder Muttern einzulegen.", &kz_text_12, C_GED);
+  lv_obj_t *t = label(b, "Der Druck hält vor dieser Schicht an, zum Beispiel um Magnete oder Muttern einzulegen.", &kz_13, C_MATT);
   lv_obj_set_width(t, lv_pct(100));
   lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
   lv_obj_t *r = row(b, 8);
@@ -880,7 +893,7 @@ static void pl_open(lv_event_t *e) {
     if (i == 2) {
       lv_obj_t *n = card(r);
       lv_obj_set_size(n, 130, 56);
-      PL.num = label(n, "", &kz_disp_30, C_TINTE);
+      PL.num = label(n, "", &kz_30b, C_TINTE);
       lv_obj_center(PL.num);
     }
     lv_obj_t *k = button(r, st[i].t, B_NORMAL, pl_step, (void *)(intptr_t)st[i].d);
@@ -888,7 +901,7 @@ static void pl_open(lv_event_t *e) {
     lv_obj_set_height(k, 56);
     lv_obj_add_event_cb(k, pl_step, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(intptr_t)st[i].d);
   }
-  PL.info = label(b, "", &kz_text_12, C_TINTE);
+  PL.info = label(b, "", &kz_13, C_TINTE);
   lv_obj_set_width(PL.info, lv_pct(100));
   lv_label_set_long_mode(PL.info, LV_LABEL_LONG_WRAP);
   PL.del = button(OV.foot, "Pause löschen", B_NORMAL, pl_clear_cb, NULL);
@@ -904,7 +917,7 @@ static uint32_t *canvas_px; // ein Bildspeicher für Schichten und Bettkarte (ni
 static lv_obj_t *canvas_new(lv_obj_t *parent) {
   if (!canvas_px) canvas_px = malloc(GV_PX * GV_PX * 4);
   if (!canvas_px) return NULL;
-  for (int i = 0; i < GV_PX * GV_PX; i++) canvas_px[i] = 0xFFF6F0E7;
+  for (int i = 0; i < GV_PX * GV_PX; i++) canvas_px[i] = 0xFFF5F6F4;
   lv_obj_t *c = lv_canvas_create(parent);
   lv_canvas_set_buffer(c, canvas_px, GV_PX, GV_PX, LV_COLOR_FORMAT_XRGB8888);
   return c;
@@ -1062,12 +1075,12 @@ static void layers_open(const char *path) {
   LY.dot = box(m);
   lv_obj_set_size(LY.dot, 11, 11);
   lv_obj_set_style_radius(LY.dot, LV_RADIUS_CIRCLE, 0);
-  lv_obj_set_style_bg_color(LY.dot, C(C_LAUCH), 0);
+  lv_obj_set_style_bg_color(LY.dot, C(C_AKZENT), 0);
   lv_obj_set_style_bg_opa(LY.dot, LV_OPA_COVER, 0);
   lv_obj_set_style_border_color(LY.dot, C(0xFFFFFF), 0);
   lv_obj_set_style_border_width(LY.dot, 2, 0);
   show(LY.dot, false);
-  LY.msg = label(m, "Datei wird gelesen …", &kz_text_12, C_GED);
+  LY.msg = label(m, "Datei wird gelesen …", &kz_13, C_MATT);
   lv_obj_set_width(LY.msg, 210);
   lv_label_set_long_mode(LY.msg, LV_LABEL_LONG_WRAP);
   lv_obj_set_style_text_align(LY.msg, LV_TEXT_ALIGN_CENTER, 0);
@@ -1080,8 +1093,8 @@ static void layers_open(const char *path) {
   lv_obj_set_style_bg_opa(LY.slider, LV_OPA_COVER, 0);
   lv_obj_set_style_border_color(LY.slider, C(C_LINIE), 0);
   lv_obj_set_style_border_width(LY.slider, 1, 0);
-  lv_obj_set_style_bg_color(LY.slider, C(C_LAUCH), LV_PART_INDICATOR);
-  lv_obj_set_style_bg_color(LY.slider, C(C_LAUCH), LV_PART_KNOB);
+  lv_obj_set_style_bg_color(LY.slider, C(C_AKZENT), LV_PART_INDICATOR);
+  lv_obj_set_style_bg_color(LY.slider, C(C_AKZENT), LV_PART_KNOB);
   lv_obj_set_style_pad_all(LY.slider, 7, LV_PART_KNOB);
   lv_obj_set_ext_click_area(LY.slider, 16);
   lv_obj_add_event_cb(LY.slider, ly_slide_cb, LV_EVENT_VALUE_CHANGED, NULL);
@@ -1092,10 +1105,10 @@ static void layers_open(const char *path) {
   lv_obj_set_height(c, lv_pct(100));
   lv_obj_t *nr = row(c, 6);
   lv_obj_set_flex_align(nr, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
-  LY.num = label(nr, "–", &kz_disp_30, C_TINTE);
-  LY.of = label(nr, "", &kz_text_12, C_GED);
+  LY.num = label(nr, "–", &kz_30b, C_TINTE);
+  LY.of = label(nr, "", &kz_13, C_MATT);
   lv_obj_set_style_pad_bottom(LY.of, 5, 0);
-  LY.z = label(c, "", &kz_text_12, C_GED);
+  LY.z = label(c, "", &kz_13, C_MATT);
   lv_obj_t *sr = row(c, 6);
   static const char *const ic[2] = { ICON_MINUS, ICON_PLUS };
   for (int i = 0; i < 2; i++) {
@@ -1116,7 +1129,7 @@ static void layers_open(const char *path) {
     lv_obj_add_style(LY.pause, &st_btn_go, 0);
     lv_obj_set_width(button(c, "Ohne Pause", B_NORMAL, ly_nopause_cb, NULL), lv_pct(100));
   }
-  lv_obj_t *h = label(c, "Bild antippen: Lupe an und aus", &kz_text_12, C_GED);
+  lv_obj_t *h = label(c, "Bild antippen: Lupe an und aus", &kz_13, C_MATT);
   lv_obj_set_width(h, lv_pct(100));
   lv_label_set_long_mode(h, LV_LABEL_LONG_WRAP);
   gv_open(LY.path);
@@ -1162,9 +1175,9 @@ static void tune_open(lv_event_t *e) {
     lv_obj_set_flex_flow(c, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(c, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(c, 6, 0);
-    lv_obj_t *n = label(c, tu_names[i], &kz_text_12b, C_TINTE);
+    lv_obj_t *n = label(c, tu_names[i], &kz_13b, C_TINTE);
     lv_obj_set_flex_grow(n, 1);
-    TU.val[i] = label(c, "", &kz_disp_16, C_TINTE);
+    TU.val[i] = label(c, "", &kz_18b, C_TINTE);
     lv_obj_set_width(TU.val[i], 96);
     lv_obj_set_style_text_align(TU.val[i], LV_TEXT_ALIGN_RIGHT, 0);
     for (int k = 0; k < 4; k++) {
@@ -1177,7 +1190,7 @@ static void tune_open(lv_event_t *e) {
       if (i != TU_Z) lv_obj_set_style_text_font(lv_obj_get_child(bt, 0), &kz_icons_14, 0);
     }
   }
-  lv_obj_t *h = label(b, "Änderungen gelten sofort und nur für diesen Druck. Z-Offset in kleinen Schritten, solange die erste Schicht läuft.", &kz_text_12, C_GED);
+  lv_obj_t *h = label(b, "Änderungen gelten sofort und nur für diesen Druck. Z-Offset in kleinen Schritten, solange die erste Schicht läuft.", &kz_13, C_MATT);
   lv_obj_set_width(h, lv_pct(100));
   lv_label_set_long_mode(h, LV_LABEL_LONG_WRAP);
   state_t st;
@@ -1199,7 +1212,7 @@ static void cool_cb(lv_event_t *e) { (void)e; mr_gcode("TURN_OFF_HEATERS"); toas
 static void fw_restart_cb(lv_event_t *e) { (void)e; mr_post("/printer/firmware_restart"); toast("Firmware startet neu …"); }
 
 static void temps_row(lv_obj_t *parent, int set) {
-  lv_obj_t *r = row(parent, 6);
+  lv_obj_t *r = row(parent, 5);
   if (set == 0) S.temps_busy = r;
   else S.temps_idle = r;
   for (int i = 0; i < 5; i++) {
@@ -1207,68 +1220,65 @@ static void temps_row(lv_obj_t *parent, int set) {
     lv_obj_set_flex_grow(c, 1);
     lv_obj_set_height(c, 46);
     lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(c, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    S.t_edge[set][i] = top_edge(c);
-    S.t_val[set][i] = label(c, "–", &kz_disp_16, C_TINTE);
-    S.t_lbl[set][i] = label(c, "", &kz_mono_10, C_GED);
+    lv_obj_set_flex_align(c, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_left(c, 8, 0);
+    S.t_lbl[set][i] = label(c, "", &kz_12, C_MATT);
+    S.t_val[set][i] = label(c, "–", &kz_18b, C_TINTE);
     S.t_card[set][i] = c;
   }
 }
 
+static int spool_rest(const state_t *st, int t);
 static void page_start(lv_obj_t *p) {
   // Druck läuft
   S.busy = col(p, 8);
   lv_obj_set_size(S.busy, lv_pct(100), lv_pct(100));
-  lv_obj_t *top = row(S.busy, 10);
-  lv_obj_t *sw = card(top);
-  lv_obj_set_size(sw, 96, 96);
-  lv_obj_set_style_bg_color(sw, C(C_WERKBANK), 0);
-  S.swatch = box(sw);
-  lv_obj_set_size(S.swatch, 50, 50);
-  lv_obj_set_style_radius(S.swatch, LV_RADIUS_CIRCLE, 0);
-  lv_obj_set_style_bg_opa(S.swatch, LV_OPA_COVER, 0);
-  lv_obj_set_style_border_color(S.swatch, C(C_LINIE), 0);
-  lv_obj_set_style_border_width(S.swatch, 1, 0);
-  lv_obj_align(S.swatch, LV_ALIGN_CENTER, 0, -8);
-  S.swatch_tool = label(sw, "T0", &kz_mono_10, C_GED);
-  lv_obj_align(S.swatch_tool, LV_ALIGN_TOP_LEFT, 6, 4);
-  lv_obj_t *lvb = label(sw, "Schichten", &kz_text_12b, C_LAUCH);
-  lv_obj_align(lvb, LV_ALIGN_BOTTOM_MID, 0, -5);
+  lv_obj_t *top = row(S.busy, 14);
+  lv_obj_t *sw = card(top); // Bild des Teils, antippen zeigt die Schichten
+  lv_obj_set_size(sw, 116, 100);
+  S.bild = bild_neu(sw, 108, 92, &S.b);
+  lv_obj_center(S.bild);
+  S.b_datei[0] = 0;
+  S.b_quelle = sw;
   lv_obj_add_flag(sw, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_style(sw, &st_btn_pr, LV_STATE_PRESSED);
   lv_obj_add_event_cb(sw, layers_print_cb, LV_EVENT_CLICKED, NULL);
-  lv_obj_t *info = col(top, 2);
+  lv_obj_t *info = col(top, 0);
   lv_obj_set_flex_grow(info, 1);
-  lv_obj_set_height(info, LV_SIZE_CONTENT);
-  S.ov = overline(info, "// druckt");
-  S.name = label(info, "", &kz_disp_16, C_TINTE);
+  lv_obj_set_height(info, 100);
+  S.name = label(info, "", &kz_18b, C_TINTE);
   lv_obj_set_width(S.name, lv_pct(100));
   lv_label_set_long_mode(S.name, LV_LABEL_LONG_DOT);
-  S.sub = label(info, "", &kz_text_12, C_GED);
+  S.sub = label(info, "", &kz_13, C_MATT);
+  lv_obj_set_width(S.sub, lv_pct(100));
+  lv_label_set_long_mode(S.sub, LV_LABEL_LONG_DOT);
+  lv_obj_set_flex_grow(box(info), 1);
   lv_obj_t *pr = row(info, 8);
-  lv_obj_set_flex_align(pr, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
-  S.pct = label(pr, "0 %", &kz_disp_30, C_TINTE);
-  S.eta = label(pr, "", &kz_text_12, C_GED);
-  lv_obj_set_style_pad_bottom(S.eta, 5, 0);
-  S.bar = bar(info, 7);
+  lv_obj_set_flex_align(pr, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+  S.pct = label(pr, "0 %", &kz_48b, C_TINTE);
+  lv_obj_set_style_margin_bottom(S.pct, -9, 0); // Unterlängen brauchen Ziffern nicht
+  lv_obj_t *zt = col(pr, 0);
+  lv_obj_set_size(zt, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+  lv_obj_set_flex_align(zt, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+  S.eta = label(zt, "", &kz_15b, C_TINTE);
+  S.fin = label(zt, "", &kz_13, C_TINTE);
+  S.bar = bar(S.busy, 12);
   lv_obj_set_width(S.bar, lv_pct(100));
-  S.layer = label(info, "", &kz_text_12, C_GED);
+  S.layer = label(S.busy, "", &kz_13, C_MATT);
+  lv_obj_set_width(S.layer, lv_pct(100));
+  lv_label_set_long_mode(S.layer, LV_LABEL_LONG_DOT); // höchstens zwei Zeilen, sonst fehlt unten der Platz
   temps_row(S.busy, 0);
-  S.pause_note = label(S.busy, "", &kz_text_12, C_SCHINKEN);
-  lv_obj_set_width(S.pause_note, lv_pct(100));
-  lv_label_set_long_mode(S.pause_note, LV_LABEL_LONG_WRAP);
-  lv_obj_add_flag(S.pause_note, LV_OBJ_FLAG_HIDDEN);
   lv_obj_t *sp = box(S.busy);
   lv_obj_set_flex_grow(sp, 1);
-  lv_obj_t *br = row(S.busy, 8);
-  S.btn_pause = button(br, "Pause", B_NORMAL, pause_cb, NULL);
+  lv_obj_t *br = row(S.busy, 5);
+  S.btn_pause = button(br, "Pause", B_GO, pause_cb, NULL);
   lv_obj_set_flex_grow(S.btn_pause, 1);
-  lv_obj_set_flex_grow(button(br, "Stopp", B_RED, stop_cb, NULL), 1);
   lv_obj_set_flex_grow(button(br, "Anpassen", B_NORMAL, tune_open, NULL), 1);
   S.light_busy = button(br, "Licht", B_NORMAL, light_cb, NULL);
   lv_obj_set_flex_grow(S.light_busy, 1);
   S.cam_busy = button(br, "Kamera", B_NORMAL, cam_open, NULL);
   lv_obj_set_flex_grow(S.cam_busy, 1);
+  lv_obj_set_flex_grow(button(br, "Stopp", B_RED, stop_cb, NULL), 1);
 
   // Bereit
   S.idle = col(p, 8);
@@ -1276,24 +1286,23 @@ static void page_start(lv_obj_t *p) {
   lv_obj_t *ic = col(S.idle, 3);
   lv_obj_set_size(ic, lv_pct(100), LV_SIZE_CONTENT);
   lv_obj_set_style_pad_top(ic, 4, 0);
-  S.idle_ov = overline(ic, "// bereit");
-  S.idle_title = label(ic, "Bereit zum Drucken", &kz_disp_20, C_TINTE);
+  S.idle_title = label(ic, "Bereit zum Drucken", &kz_22b, C_TINTE);
   lv_obj_set_width(S.idle_title, lv_pct(100));
   lv_label_set_long_mode(S.idle_title, LV_LABEL_LONG_DOT);
-  S.idle_sub = label(ic, "Aufträge kommen aus PrintDock oder direkt vom Slicer.", &kz_text_12, C_GED);
+  S.idle_sub = label(ic, "Aufträge kommen aus PrintDock oder direkt vom Slicer.", &kz_13, C_MATT);
   lv_obj_set_width(S.idle_sub, lv_pct(100));
   lv_label_set_long_mode(S.idle_sub, LV_LABEL_LONG_WRAP);
   temps_row(S.idle, 1);
   sp = box(S.idle);
   lv_obj_set_flex_grow(sp, 1);
-  br = row(S.idle, 8);
-  lv_obj_set_flex_grow(button(br, "PLA heizen", B_NORMAL, pla_cb, NULL), 1);
-  lv_obj_set_flex_grow(button(br, "PETG heizen", B_NORMAL, petg_cb, NULL), 1);
-  lv_obj_set_flex_grow(button(br, "Abkühlen", B_NORMAL, cool_cb, NULL), 1);
+  br = row(S.idle, 5);
+  lv_obj_set_flex_grow(button(br, "PLA heizen", B_NORMAL, pla_cb, NULL), 4);
+  lv_obj_set_flex_grow(button(br, "PETG heizen", B_NORMAL, petg_cb, NULL), 4);
+  lv_obj_set_flex_grow(button(br, "Abkühlen", B_NORMAL, cool_cb, NULL), 4);
   S.light_idle = button(br, "Licht", B_NORMAL, light_cb, NULL);
-  lv_obj_set_flex_grow(S.light_idle, 1);
+  lv_obj_set_flex_grow(S.light_idle, 3);
   S.cam_idle = button(br, "Kamera", B_NORMAL, cam_open, NULL);
-  lv_obj_set_flex_grow(S.cam_idle, 1);
+  lv_obj_set_flex_grow(S.cam_idle, 3);
 
   // Problem (Klipper nicht bereit / keine Verbindung)
   S.problem = col(p, 10);
@@ -1303,14 +1312,8 @@ static void page_start(lv_obj_t *p) {
   lv_obj_set_style_pad_all(pc, 14, 0);
   lv_obj_set_flex_flow(pc, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(pc, 6, 0);
-  lv_obj_t *e = box(pc);
-  lv_obj_set_size(e, lv_pct(100), 3);
-  lv_obj_set_style_bg_color(e, C(C_EIGELB), 0);
-  lv_obj_set_style_bg_opa(e, LV_OPA_COVER, 0);
-  lv_obj_add_flag(e, LV_OBJ_FLAG_IGNORE_LAYOUT);
-  lv_obj_align(e, LV_ALIGN_TOP_MID, 0, -14);
-  S.prob_title = label(pc, "", &kz_disp_16, C_TINTE);
-  S.prob_text = label(pc, "", &kz_text_12, C_GED);
+  S.prob_title = label(pc, "", &kz_18b, C_TINTE);
+  S.prob_text = label(pc, "", &kz_13, C_MATT);
   lv_obj_set_width(S.prob_text, lv_pct(100));
   lv_label_set_long_mode(S.prob_text, LV_LABEL_LONG_WRAP);
   sp = box(S.problem);
@@ -1338,17 +1341,36 @@ static void update_temps(int set, const state_t *st) {
   for (int i = 0; i < 5; i++) {
     const heater_t *h = i < 4 ? &st->ext[i] : &st->bed;
     show(S.t_card[set][i], h->present || i == 0);
-    char v[16], l[24];
-    snprintf(v, sizeof v, "%.0f°", h->temp);
-    if (i < 4) {
-      if (h->target > 0) snprintf(l, sizeof l, "T%d · %.0f", i, h->target);
-      else snprintf(l, sizeof l, "T%d", i);
-    } else if (h->target > 0) snprintf(l, sizeof l, "Bett · %.0f", h->target);
-    else snprintf(l, sizeof l, "Bett");
-    lv_label_set_text(S.t_val[set][i], v);
-    lv_label_set_text(S.t_lbl[set][i], l);
-    show(S.t_edge[set][i], i < 4 && i == st->active_tool);
+    bool heizt = h->target > 0 && fabsf(h->temp - h->target) > 3;
+    if (heizt) lv_label_set_text_fmt(S.t_val[set][i], "%.0f/%.0f°", h->temp, h->target);
+    else lv_label_set_text_fmt(S.t_val[set][i], "%.0f°", h->temp);
+    lv_obj_set_style_text_font(S.t_val[set][i], heizt ? &kz_15b : &kz_18b, 0);
+    if (i < 4) lv_label_set_text_fmt(S.t_lbl[set][i], "Kopf %d", i + 1);
+    else lv_label_set_text(S.t_lbl[set][i], "Bett");
+    lv_obj_set_style_text_color(S.t_val[set][i], C(i < 4 && i == st->active_tool ? C_AKZENT : C_TINTE), 0);
   }
+}
+// Vorschaubild des laufenden Drucks; ohne Bild die Spule, von der gerade gedruckt wird
+static void druck_bild(const state_t *st, const slot_t *sl, int rest_g) {
+  uint32_t farbe = sl->has_color ? sl->color : C_SPUR;
+  int voll = rest_g < 0 ? 70 : rest_g > 1000 ? 100 : rest_g / 10;
+  if (S.b_quelle == (const void *)SF && S.b_farbe == farbe && S.b_voll == voll && !strcmp(S.b_datei, st->filename)) return;
+  S.b_quelle = SF;
+  S.b_farbe = farbe;
+  S.b_voll = voll;
+  snprintf(S.b_datei, sizeof S.b_datei, "%s", st->filename);
+  bild_leeren(S.b);
+  const thumb_t *t = NULL;
+  for (int i = 0; SF && i < SF->n; i++)
+    if (SF->items[i].thumb.ok && !strcmp(SF->items[i].path, st->filename)) t = &SF->items[i].thumb;
+  if (t) bild_foto(S.b, &t->dsc, 0, 0, 108, 92);
+  else bild_spule(S.b, 14, 0, 80, farbe, voll / 100.f, false);
+  lv_obj_invalidate(S.bild);
+}
+static void titel(zustand_t z, const char *txt) {
+  if (cur_page != PAGE_START) return;
+  zustand_zeigen(title_ic, z);
+  lv_label_set_text(title_lbl, txt);
 }
 
 static void update_start(const state_t *st) {
@@ -1366,6 +1388,7 @@ static void update_start(const state_t *st) {
   btn_text(S.light_idle, st->light == 1 ? "Licht aus" : "Licht an");
 
   if (problem) {
+    titel(st->mr_online && st->klippy == KLIPPY_STARTUP ? Z_WARTET : Z_STOERUNG, st->mr_online && st->klippy == KLIPPY_STARTUP ? "Startet" : "Störung");
     if (!st->mr_online) {
       lv_label_set_text(S.prob_title, "Keine Verbindung zu Moonraker");
       lv_label_set_text(S.prob_text, "Der Druckerdienst antwortet nicht. Nach dem Einschalten dauert das bis zu einer Minute.");
@@ -1383,21 +1406,17 @@ static void update_start(const state_t *st) {
     char name[128], buf[96], eta[64];
     file_title(st->filename, name, sizeof name);
     lv_label_set_text(S.name, name[0] ? name : "Druck");
-    lv_label_set_text(S.ov, st->job == JOB_PAUSED ? "// pausiert" : "// druckt");
     const char *now_doing = action_text(st->action_code);
     if (!now_doing && st->bed.target > 0 && st->bed.temp < st->bed.target - 3 && st->layer < 1) now_doing = "Bett heizt auf";
-    if (now_doing && st->job == JOB_PRINTING) lv_label_set_text_fmt(S.ov, "// %s", now_doing);
+    if (st->job == JOB_PAUSED) titel(Z_WARTET, "Pausiert");
+    else titel(Z_LAEUFT, now_doing ? now_doing : "Druckt");
     btn_text(S.btn_pause, st->job == JOB_PAUSED ? "Fortsetzen" : "Pause");
-    lv_label_set_text(S.pause_note, pause_reason);
-    show(S.pause_note, st->job == JOB_PAUSED && pause_reason[0]);
     int t = st->active_tool < 0 ? 0 : st->active_tool;
     const slot_t *sl = &st->slot[t];
-    if (sl->loaded) snprintf(buf, sizeof buf, "%s%s%s", sl->material, sl->vendor[0] ? " · " : "", sl->vendor);
-    else snprintf(buf, sizeof buf, "Werkzeug T%d", t);
+    if (sl->loaded) snprintf(buf, sizeof buf, "%s, Kopf %d", sl->material, t + 1);
+    else snprintf(buf, sizeof buf, "Kopf %d", t + 1);
     lv_label_set_text(S.sub, buf);
-    lv_obj_set_style_bg_color(S.swatch, C(sl->has_color ? sl->color : C_WERKBANK), 0);
-    snprintf(buf, sizeof buf, "T%d", t);
-    lv_label_set_text(S.swatch_tool, buf);
+    druck_bild(st, sl, spool_rest(st, t));
     float p = st->progress < 0 ? 0 : st->progress > 1 ? 1 : st->progress;
     snprintf(buf, sizeof buf, "%d %%", (int)(p * 100 + 0.5f));
     lv_label_set_text(S.pct, buf);
@@ -1410,28 +1429,35 @@ static void update_start(const state_t *st) {
       fmt_dur(d, sizeof d, left);
       time_t end = time(NULL) + (time_t)left;
       strftime(fin, sizeof fin, "%H:%M", localtime(&end));
-      snprintf(eta, sizeof eta, "noch %s · fertig %s", d, fin);
-    } else snprintf(eta, sizeof eta, "Restzeit wird berechnet …");
+      snprintf(eta, sizeof eta, "noch %s", d);
+      lv_label_set_text_fmt(S.fin, "fertig %s", fin);
+    } else {
+      eta[0] = 0;
+      lv_label_set_text(S.fin, "Restzeit folgt");
+    }
     lv_label_set_text(S.eta, eta);
-    if (st->layer_total > 0) snprintf(buf, sizeof buf, st->pause_layer ? "Schicht %d / %d · Pause vor %d" : "Schicht %d / %d", st->layer, st->layer_total, st->pause_layer);
+    if (st->layer_total > 0) snprintf(buf, sizeof buf, st->pause_layer ? "Schicht %d von %d, Pause vor Schicht %d" : "Schicht %d von %d", st->layer, st->layer_total, st->pause_layer);
     else buf[0] = 0;
-    lv_label_set_text(S.layer, buf);
+    bool grund = st->job == JOB_PAUSED && pause_reason[0];
+    lv_label_set_text(S.layer, grund ? pause_reason : buf);
+    lv_obj_set_height(S.layer, grund ? 30 : LV_SIZE_CONTENT);
+    lv_obj_set_style_text_color(S.layer, C(grund ? C_WARN : C_MATT), 0);
     update_temps(0, st);
   } else {
     char name[128], buf[160];
     if (st->job == JOB_COMPLETE && st->filename[0]) {
       file_title(st->filename, name, sizeof name);
-      lv_label_set_text(S.idle_ov, "// fertig");
+      titel(Z_FREI, "Druck fertig");
       lv_label_set_text(S.idle_title, name);
       lv_label_set_text(S.idle_sub, "Teil abnehmen, dann ist der Drucker wieder bereit.");
     } else if ((st->job == JOB_CANCELLED || st->job == JOB_ERROR) && st->filename[0]) {
       file_title(st->filename, name, sizeof name);
-      lv_label_set_text(S.idle_ov, st->job == JOB_ERROR ? "// fehler" : "// abgebrochen");
+      titel(st->job == JOB_ERROR ? Z_STOERUNG : Z_FREI, st->job == JOB_ERROR ? "Druckfehler" : "Druck abgebrochen");
       lv_label_set_text(S.idle_title, name);
       snprintf(buf, sizeof buf, "%s", st->message[0] ? st->message : "Der letzte Druck wurde nicht fertig.");
       lv_label_set_text(S.idle_sub, buf);
     } else {
-      lv_label_set_text(S.idle_ov, "// bereit");
+      titel(Z_FREI, "Bereit");
       lv_label_set_text(S.idle_title, "Bereit zum Drucken");
       lv_label_set_text(S.idle_sub, "Aufträge kommen aus PrintDock oder direkt vom Slicer.");
     }
@@ -1442,8 +1468,11 @@ static void update_start(const state_t *st) {
 // ---------------------------------------------------------------- Seite: Filament
 
 static struct {
-  lv_obj_t *card[PDS_TOOLS], *edge[PDS_TOOLS], *chip[PDS_TOOLS], *sw[PDS_TOOLS], *plus[PDS_TOOLS], *mat[PDS_TOOLS], *ven[PDS_TOOLS], *bar[PDS_TOOLS], *wt[PDS_TOOLS];
-  lv_obj_t *pd[PDS_TOOLS], *feed[PDS_TOOLS];
+  lv_obj_t *card[PDS_TOOLS], *bild[PDS_TOOLS], *mat[PDS_TOOLS], *ven[PDS_TOOLS], *bar[PDS_TOOLS], *wt[PDS_TOOLS];
+  lv_obj_t *pd[PDS_TOOLS];
+  bild_t *b[PDS_TOOLS];
+  uint32_t b_farbe[PDS_TOOLS];
+  int b_voll[PDS_TOOLS]; // -1 leer, -2 noch nichts gezeichnet
   lv_obj_t *btn_wiz, *btn_edit, *btn_more;
   int sel;
 } F;
@@ -1460,9 +1489,9 @@ static int pd_spool_at(int tool) {
 // Zustand des Einzugs als kurzer Text (leer = nichts los)
 static const char *feed_text(const feed_t *f, uint32_t *color) {
   const char *s = f->state;
-  *color = C_LAUCH;
+  *color = C_GUT;
   if (!*s) return "";
-  if (strstr(s, "fail")) { *color = C_SCHINKEN; return strstr(s, "unload") ? "Entladen fehlgeschlagen" : "Laden fehlgeschlagen"; }
+  if (strstr(s, "fail")) { *color = C_FEHL; return strstr(s, "unload") ? "Entladen fehlgeschlagen" : "Laden fehlgeschlagen"; }
   if (!strcmp(s, "unload_finish") || !strcmp(s, "load_finish") || !strcmp(s, "manual_sta_finish") || !strcmp(s, "wait_insert") || !strcmp(s, "inited") || !strcmp(s, "none")) return "";
   if (!strcmp(s, "preload_finish")) return "eingesteckt";
   if (!strncmp(s, "unload", 6)) return "entlädt …";
@@ -1475,7 +1504,7 @@ static int act_slot;
 static void do_unload(void) {
   mr_gcode("AUTO_FEEDING EXTRUDER=%d UNLOAD=1", act_slot);
   char b[48];
-  snprintf(b, sizeof b, "T%d entlädt …", act_slot);
+  snprintf(b, sizeof b, "Kopf %d entlädt …", act_slot + 1);
   toast(b);
 }
 static bool busy_now(void) {
@@ -1494,13 +1523,13 @@ static void load_cb(lv_event_t *e) {
   state_unlock();
   char t[200];
   if (!f.present) {
-    notice("Kein Einzug erkannt", "Für dieses Werkzeug meldet der U1 kein Einzugsmodul. Filament dann bitte über die Snapmaker-Oberfläche laden.");
+    notice("Kein Einzug erkannt", "Für diesen Kopf meldet der U1 kein Einzugsmodul. Filament dann bitte über die Snapmaker-Oberfläche laden.");
   } else if (!f.detected) {
-    snprintf(t, sizeof t, "Filament in den Einzug von T%d stecken – der U1 zieht es dann von selbst ein und heizt dafür die Düse.", F.sel);
+    snprintf(t, sizeof t, "Filament in den Einzug von Kopf %d stecken. Der U1 zieht es dann von selbst ein und heizt dafür die Düse.", F.sel + 1);
     notice("Filament einstecken", t);
   } else {
     mr_gcode("AUTO_FEEDING EXTRUDER=%d LOAD=1", F.sel);
-    snprintf(t, sizeof t, loaded ? "T%d: Filament wird nachgeladen …" : "T%d lädt …", F.sel);
+    snprintf(t, sizeof t, loaded ? "Kopf %d: Filament wird nachgeladen …" : "Kopf %d lädt …", F.sel + 1);
     toast(t);
   }
 }
@@ -1509,7 +1538,7 @@ static void unload_cb(lv_event_t *e) {
   if (busy_now()) return;
   act_slot = F.sel;
   char t[200];
-  snprintf(t, sizeof t, "T%d heizt auf, das Filament wird zurückgezogen. Danach kann die Spule raus.", F.sel);
+  snprintf(t, sizeof t, "Kopf %d heizt auf, das Filament wird zurückgezogen. Danach kann die Spule raus.", F.sel + 1);
   confirm("Filament entladen?", t, "Entladen", B_GO, do_unload);
 }
 
@@ -1529,18 +1558,18 @@ static void spool_cb(lv_event_t *e) {
     return;
   }
   char t[48];
-  snprintf(t, sizeof t, "T%d · Spule aus PrintDock", F.sel);
+  snprintf(t, sizeof t, "Kopf %d: Spule aus PrintDock", F.sel + 1);
   lv_obj_t *b = ov_open(5, t, false);
   OV.idx = F.sel;
   int cur = pd_spool_at(F.sel);
-  list_item(b, NULL, ICON_CLOSE, "Keine Spule", "Spule vom Werkzeug nehmen (zurück ins Lager)", "", C_GED, spool_pick_cb, (void *)(intptr_t)-1);
+  list_item(b, NULL, ICON_CLOSE, "Keine Spule", "Spule vom Kopf nehmen (zurück ins Lager)", "", C_MATT, spool_pick_cb, (void *)(intptr_t)-1);
   for (int i = 0; i < SP->nspools; i++) {
     const pd_spool_t *s = &SP->spools[i];
     char title[96], sub[120], meta[48];
     snprintf(title, sizeof title, "%s%s%s", s->material, s->brand[0] ? " · " : "", s->brand);
     snprintf(sub, sizeof sub, "%s%s%d g", s->color_name, s->color_name[0] ? " · " : "", s->remaining);
-    snprintf(meta, sizeof meta, "%s%s", s->nr, i == cur ? "  ·  am werkzeug" : "");
-    lv_obj_t *it = list_item(b, NULL, ICON_SPOOL, title, sub, meta, i == cur ? C_LAUCH : C_GED, spool_pick_cb, (void *)(intptr_t)i);
+    snprintf(meta, sizeof meta, "%s%s", s->nr, i == cur ? ", am Kopf" : "");
+    lv_obj_t *it = list_item(b, NULL, ICON_SPOOL, title, sub, meta, i == cur ? C_GUT : C_MATT, spool_pick_cb, (void *)(intptr_t)i);
     // Farbe statt Vorschaubild
     lv_obj_t *tb = lv_obj_get_child(it, 0);
     lv_obj_clean(tb);
@@ -1556,7 +1585,7 @@ static void tool_cb(lv_event_t *e) {
   (void)e;
   mr_gcode("T%d", F.sel);
   char b[48];
-  snprintf(b, sizeof b, "Wechsle zu T%d …", F.sel);
+  snprintf(b, sizeof b, "Wechsle zu Kopf %d …", F.sel + 1);
   toast(b);
 }
 
@@ -1590,65 +1619,52 @@ static void more_do_cb(lv_event_t *e) {
 static void fil_more_cb(lv_event_t *e) {
   (void)e;
   char t[48];
-  snprintf(t, sizeof t, "T%d · einzelne Schritte", F.sel);
+  snprintf(t, sizeof t, "Kopf %d: einzelne Schritte", F.sel + 1);
   lv_obj_t *b = ov_open(15, t, false);
   state_lock();
   bool loaded = g_state.slot[F.sel].loaded, active = g_state.active_tool == F.sel;
   state_unlock();
-  list_item(b, NULL, ICON_PLUS, "Nur laden", "eingestecktes Filament bis zur Düse holen", "", C_GED, more_do_cb, (void *)0);
-  if (loaded) list_item(b, NULL, ICON_MINUS, "Nur entladen", "Filament zurückziehen, Spule bleibt eingestellt", "", C_GED, more_do_cb, (void *)1);
-  if (SP && SP->paired) list_item(b, NULL, ICON_SPOOL, "PrintDock-Spule zuordnen", "ohne das Filament zu wechseln", "", C_GED, more_do_cb, (void *)2);
-  if (!active) list_item(b, NULL, ICON_MOVE, "Kopf holen", "macht diesen Kopf zum aktiven", "", C_GED, more_do_cb, (void *)3);
+  list_item(b, NULL, ICON_PLUS, "Nur laden", "eingestecktes Filament bis zur Düse holen", "", C_MATT, more_do_cb, (void *)0);
+  if (loaded) list_item(b, NULL, ICON_MINUS, "Nur entladen", "Filament zurückziehen, Spule bleibt eingestellt", "", C_MATT, more_do_cb, (void *)1);
+  if (SP && SP->paired) list_item(b, NULL, ICON_SPOOL, "PrintDock-Spule zuordnen", "ohne das Filament zu wechseln", "", C_MATT, more_do_cb, (void *)2);
+  if (!active) list_item(b, NULL, ICON_MOVE, "Kopf holen", "macht diesen Kopf zum aktiven", "", C_MATT, more_do_cb, (void *)3);
 }
 
 static void page_filament(lv_obj_t *p) {
   lv_obj_t *c = col(p, 8);
   lv_obj_set_size(c, lv_pct(100), lv_pct(100));
-  lv_obj_t *r = row(c, 8);
+  lv_obj_t *r = row(c, 6);
   lv_obj_set_flex_grow(r, 1);
   for (int i = 0; i < PDS_TOOLS; i++) {
     lv_obj_t *k = card(r);
     lv_obj_add_flag(k, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(k, slot_sel_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     lv_obj_set_flex_grow(k, 1);
+    lv_obj_set_width(k, 0);
     lv_obj_set_height(k, lv_pct(100));
     lv_obj_set_style_pad_all(k, 8, 0);
     lv_obj_set_flex_flow(k, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(k, 4, 0);
-    F.edge[i] = top_edge(k);
-    lv_obj_align(F.edge[i], LV_ALIGN_TOP_MID, 0, -8);
-    lv_obj_t *h = row(k, 4);
-    lv_obj_set_flex_align(h, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(k, 2, 0);
+    lv_obj_set_style_border_color(k, C(C_AKZENT), 0);
     char t[8];
-    snprintf(t, sizeof t, "%d", i + 1);
-    label(h, t, &kz_disp_16, C_TINTE);
-    snprintf(t, sizeof t, "T%d", i);
-    lv_obj_set_flex_grow(label(h, t, &kz_mono_10, C_GED), 1);
-    F.chip[i] = label(h, "tag", &kz_mono_10, C_GED);
-    lv_obj_add_style(F.chip[i], &st_chip, 0);
-    F.sw[i] = box(k);
-    lv_obj_set_size(F.sw[i], lv_pct(100), 52);
-    lv_obj_set_style_radius(F.sw[i], 8, 0);
-    lv_obj_set_style_bg_opa(F.sw[i], LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(F.sw[i], C(C_LINIE), 0);
-    lv_obj_set_style_border_width(F.sw[i], 1, 0);
-    F.plus[i] = label(F.sw[i], "leer", &kz_mono_10, C_GED);
-    lv_obj_center(F.plus[i]);
-    F.mat[i] = label(k, "", &kz_text_14b, C_TINTE);
+    snprintf(t, sizeof t, "Kopf %d", i + 1);
+    label(k, t, &kz_13, C_MATT);
+    F.bild[i] = bild_neu(k, 72, 82, &F.b[i]);
+    F.b_voll[i] = -2;
+    F.mat[i] = label(k, "", &kz_15b, C_TINTE);
     lv_obj_set_width(F.mat[i], lv_pct(100));
-    lv_label_set_long_mode(F.mat[i], LV_LABEL_LONG_WRAP);
-    F.ven[i] = label(k, "", &kz_text_12, C_GED);
+    lv_label_set_long_mode(F.mat[i], LV_LABEL_LONG_DOT);
+    F.ven[i] = label(k, "", &kz_13, C_MATT);
     lv_obj_set_width(F.ven[i], lv_pct(100));
     lv_label_set_long_mode(F.ven[i], LV_LABEL_LONG_DOT);
     lv_obj_t *sp = box(k);
     lv_obj_set_flex_grow(sp, 1);
-    F.bar[i] = bar(k, 6);
-    lv_obj_set_width(F.bar[i], lv_pct(100));
-    F.wt[i] = label(k, "", &kz_text_12, C_TINTE);
-    F.pd[i] = label(k, "", &kz_mono_10, C_LAUCH);
+    F.pd[i] = label(k, "", &kz_12, C_MATT);
     lv_obj_set_width(F.pd[i], lv_pct(100));
     lv_label_set_long_mode(F.pd[i], LV_LABEL_LONG_DOT);
-    F.feed[i] = label(k, "", &kz_mono_10, C_LAUCH);
+    F.bar[i] = bar(k, 8);
+    lv_obj_set_width(F.bar[i], lv_pct(100));
+    F.wt[i] = label(k, "", &kz_13b, C_TINTE);
     F.card[i] = k;
   }
   lv_obj_t *br = row(c, 6);
@@ -1666,38 +1682,32 @@ static void update_filament(const state_t *st) {
   bool printing = st->job == JOB_PRINTING || st->job == JOB_PAUSED;
   for (int i = 0; i < PDS_TOOLS; i++) {
     const slot_t *s = &st->slot[i];
-    show(F.edge[i], i == st->active_tool);
-    lv_obj_set_style_border_color(F.card[i], C(i == F.sel ? C_LAUCH : C_LINIE), 0);
-    lv_obj_set_style_border_width(F.card[i], i == F.sel ? 2 : 1, 0);
-    show(F.chip[i], s->loaded);
-    lv_label_set_text(F.chip[i], s->official ? "original" : s->from_tag ? "tag" : "u1");
-    lv_obj_set_style_bg_color(F.sw[i], C(s->loaded && s->has_color ? s->color : C_WERKBANK), 0);
-    lv_obj_set_style_border_opa(F.sw[i], LV_OPA_COVER, 0);
-    show(F.plus[i], !s->loaded);
-    lv_label_set_text(F.mat[i], s->loaded ? s->material : "leer");
-    lv_obj_set_style_text_color(F.mat[i], C(s->loaded ? C_TINTE : C_GED), 0);
-    lv_label_set_text(F.ven[i], s->loaded ? (s->vendor[0] ? s->vendor : "Hersteller unbekannt") : "keine Spule");
-    bool w = s->loaded && s->weight_g > 0;
-    show(F.bar[i], w);
-    if (w) {
-      int v = s->weight_g * 1000 / 1000;
-      lv_bar_set_value(F.bar[i], v > 1000 ? 1000 : v, LV_ANIM_OFF);
-      char b[24];
-      snprintf(b, sizeof b, "%d g", s->weight_g);
-      lv_label_set_text(F.wt[i], b);
-    } else lv_label_set_text(F.wt[i], "");
-    int ps = pd_spool_at(i);
-    if (ps >= 0) {
-      char b[48];
-      snprintf(b, sizeof b, "%s %dg", SP->spools[ps].nr, SP->spools[ps].remaining);
-      lv_label_set_text(F.pd[i], b);
-    } else lv_label_set_text(F.pd[i], SP && SP->online ? "pd: –" : "");
-    lv_obj_set_style_text_color(F.pd[i], C(ps >= 0 ? C_LAUCH : C_GED), 0);
+    lv_obj_set_style_border_width(F.card[i], i == F.sel ? 2 : 0, 0);
+    lv_obj_set_style_pad_all(F.card[i], i == F.sel ? 6 : 8, 0); // Rahmen zählt mit, der Inhalt bleibt stehen
+    int g = s->loaded ? spool_rest(st, i) : -1, voll = !s->loaded ? -1 : g < 0 ? 70 : g > 1000 ? 100 : g / 10;
+    uint32_t farbe = s->has_color ? s->color : C_SPUR;
+    if (F.b_voll[i] != voll || F.b_farbe[i] != farbe) {
+      F.b_voll[i] = voll;
+      F.b_farbe[i] = farbe;
+      bild_leeren(F.b[i]);
+      bild_spule(F.b[i], 0, 0, 72, farbe, voll / 100.f, voll < 0);
+      lv_obj_invalidate(F.bild[i]);
+    }
+    lv_label_set_text(F.mat[i], s->loaded ? s->material : "Leer");
     uint32_t fc;
-    const char *ft = feed_text(&st->feed[i], &fc);
-    lv_label_set_text(F.feed[i], ft);
-    lv_obj_set_style_text_color(F.feed[i], C(fc), 0);
-    show(F.feed[i], ft[0] != 0);
+    const char *ft = feed_text(&st->feed[i], &fc); // was der Einzug gerade tut, geht dem Hersteller vor
+    lv_label_set_text(F.ven[i], ft[0] ? ft : s->loaded ? (s->vendor[0] ? s->vendor : "ohne Angabe") : "keine Spule");
+    lv_obj_set_style_text_color(F.ven[i], C(ft[0] ? fc : C_MATT), 0);
+    show(F.bar[i], g >= 0);
+    bool knapp = g >= 0 && g < 100;
+    lv_bar_set_value(F.bar[i], g > 1000 ? 1000 : g < 0 ? 0 : g, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(F.bar[i], C(knapp ? C_WARN : C_AKZENT), LV_PART_INDICATOR);
+    if (g >= 0) lv_label_set_text_fmt(F.wt[i], knapp ? "nur %d g" : "%d g", g);
+    else lv_label_set_text(F.wt[i], "");
+    lv_obj_set_style_text_color(F.wt[i], C(knapp ? C_WARN : C_TINTE), 0);
+    int ps = pd_spool_at(i);
+    lv_label_set_text(F.pd[i], ps >= 0 ? SP->spools[ps].nr : "");
+    show(F.pd[i], ps >= 0);
   }
   bool ready = !printing && st->klippy == KLIPPY_READY;
   enable(F.btn_wiz, ready);
@@ -1714,10 +1724,10 @@ static void page_placeholder(lv_obj_t *p, const char *icon, const char *ov, cons
   lv_obj_set_flex_align(c, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_all(c, 24, 0);
   lv_obj_set_style_pad_row(c, 6, 0);
-  label(c, icon, &kz_icons_22, C_LAUCH);
+  label(c, icon, &kz_icons_22, C_AKZENT);
   overline(c, ov);
-  label(c, title, &kz_disp_16, C_TINTE);
-  lv_obj_t *t = label(c, text, &kz_text_12, C_GED);
+  label(c, title, &kz_18b, C_TINTE);
+  lv_obj_t *t = label(c, text, &kz_13, C_MATT);
   lv_obj_set_width(t, lv_pct(100));
   lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
   lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
@@ -1754,9 +1764,9 @@ static void jobs_empty(const char *icon, const char *title, const char *text) {
   lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_flex_align(c, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_row(c, 6, 0);
-  label(c, icon, &kz_icons_22, C_LAUCH);
-  label(c, title, &kz_disp_16, C_TINTE);
-  lv_obj_t *t = label(c, text, &kz_text_12, C_GED);
+  label(c, icon, &kz_icons_22, C_AKZENT);
+  label(c, title, &kz_18b, C_TINTE);
+  lv_obj_t *t = label(c, text, &kz_13, C_MATT);
   lv_obj_set_width(t, lv_pct(100));
   lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
   lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
@@ -1884,13 +1894,13 @@ static int reserve_for(const state_t *st, int t, char *why, size_t n) {
     char w[80] = "";
     int rk = 0;
     if (strcmp(a->type_raw, b->type_raw)) continue;
-    if (!b->vendor_raw[0]) rk = 1, snprintf(w, sizeof w, "bei T%d fehlt der Hersteller", i);
-    else if (strcmp(a->vendor_raw, b->vendor_raw)) rk = 1, snprintf(w, sizeof w, "T%d hat einen anderen Hersteller", i);
-    else if (strcmp(a->sub_raw, b->sub_raw)) rk = 2, snprintf(w, sizeof w, "T%d hat eine andere Variante", i);
-    else if (st->nozzle[i] != st->nozzle[t]) rk = 3, snprintf(w, sizeof w, "T%d hat eine andere Düse", i);
-    else if (a->color != b->color && !st->pref_replenish_any_color) rk = 4, snprintf(w, sizeof w, "T%d hat eine andere Farbe", i);
+    if (!b->vendor_raw[0]) rk = 1, snprintf(w, sizeof w, "bei Kopf %d fehlt der Hersteller", i + 1);
+    else if (strcmp(a->vendor_raw, b->vendor_raw)) rk = 1, snprintf(w, sizeof w, "Kopf %d hat einen anderen Hersteller", i + 1);
+    else if (strcmp(a->sub_raw, b->sub_raw)) rk = 2, snprintf(w, sizeof w, "Kopf %d hat eine andere Variante", i + 1);
+    else if (st->nozzle[i] != st->nozzle[t]) rk = 3, snprintf(w, sizeof w, "Kopf %d hat eine andere Düse", i + 1);
+    else if (a->color != b->color && !st->pref_replenish_any_color) rk = 4, snprintf(w, sizeof w, "Kopf %d hat eine andere Farbe", i + 1);
     else if (strcmp(st->feed[i].state, "load_finish") && (!st->feed[i].present || st->feed[i].auto_off || !st->feed[i].detected))
-      rk = 5, snprintf(w, sizeof w, "bei T%d ist nichts eingesteckt", i);
+      rk = 5, snprintf(w, sizeof w, "bei Kopf %d ist nichts eingesteckt", i + 1);
     else {
       uint32_t d = a->color == b->color ? 0 : (uint32_t)(color_delta(a->color, b->color) * 10) + 1;
       if (d < bd) bd = d, best = i;
@@ -1911,26 +1921,26 @@ static void prep_show_row(int i, const state_t *st) {
   int t = PR.map[i];
   const slot_t *s = &st->slot[t];
   char b[64];
-  snprintf(b, sizeof b, "T%d · %s", t, s->loaded ? s->material : "leer");
+  snprintf(b, sizeof b, "Kopf %d: %s", t + 1, s->loaded ? s->material : "leer");
   lv_label_set_text(PR.tgt[i], b);
-  lv_obj_set_style_bg_color(PR.tgt_sw[i], C(s->loaded ? s->color : C_WERKBANK), 0);
+  lv_obj_set_style_bg_color(PR.tgt_sw[i], C(s->loaded ? s->color : C_GRUND), 0);
   const ji_fil_t *f = &PR.ji->f[i];
   char w[320] = "";
-  uint32_t wc = C_EIGELB;
-  if (!s->loaded) snprintf(w, sizeof w, "T%d ist leer – Filament laden oder anderes Werkzeug wählen", t), wc = C_SCHINKEN;
-  else if (f->type[0] && !type_match(f->type, s)) snprintf(w, sizeof w, "Material passt nicht: Datei %s, T%d %s", f->type, t, s->material);
-  else if (f->has_color && color_delta(f->color, s->color) > 15) snprintf(w, sizeof w, "andere Farbe als im Slicer"), wc = C_GED;
-  if (s->loaded && wc != C_SCHINKEN) { // reicht die Spule?
+  uint32_t wc = C_WARN;
+  if (!s->loaded) snprintf(w, sizeof w, "Kopf %d ist leer. Filament laden oder anderen Kopf wählen", t + 1), wc = C_FEHL;
+  else if (f->type[0] && !type_match(f->type, s)) snprintf(w, sizeof w, "Material passt nicht: Datei %s, Kopf %d %s", f->type, t + 1, s->material);
+  else if (f->has_color && color_delta(f->color, s->color) > 15) snprintf(w, sizeof w, "andere Farbe als im Slicer"), wc = C_MATT;
+  if (s->loaded && wc != C_FEHL) { // reicht die Spule?
     float need = 0;
     for (int k = 0; k < PR.ji->n; k++) if (PR.ji->f[k].used && PR.map[k] == t && PR.ji->f[k].grams > 0) need += PR.ji->f[k].grams;
     int rest = spool_rest(st, t);
     char q[180] = "", why[80];
     if (need > 0 && rest >= 0 && need * 1.03f + 3 > rest) {
       int rv = reserve_for(st, t, why, sizeof why);
-      if (rv >= 0) snprintf(q, sizeof q, "Spule wird leer (braucht %.0f g, noch %d g da). Danach druckt T%d weiter.", need, rest, rv);
+      if (rv >= 0) snprintf(q, sizeof q, "Spule wird leer (braucht %.0f g, noch %d g da). Danach druckt Kopf %d weiter.", need, rest, rv + 1);
       else snprintf(q, sizeof q, "Spule reicht nicht: braucht %.0f g, noch %d g da. Kein Ersatz, %s.", need, rest, why);
-      wc = rv >= 0 ? C_GED : C_SCHINKEN_TEXT;
-    } else if (need > 0 && rest >= 0 && !w[0]) snprintf(q, sizeof q, "Spule reicht, danach sind noch etwa %.0f g übrig", rest - need), wc = C_LAUCH;
+      wc = rv >= 0 ? C_MATT : C_FEHL;
+    } else if (need > 0 && rest >= 0 && !w[0]) snprintf(q, sizeof q, "Spule reicht, danach sind noch etwa %.0f g übrig", rest - need), wc = C_GUT;
     if (q[0]) {
       size_t l = strlen(w);
       snprintf(w + l, sizeof w - l, "%s%s", l ? "\n" : "", q);
@@ -2041,11 +2051,11 @@ static void prep_build(void) {
   memcpy(&st, &g_state, sizeof st);
   state_unlock();
   char t[160], d[32];
-  lv_obj_t *n = label(b, PR.name, &kz_text_14b, C_TINTE);
+  lv_obj_t *n = label(b, PR.name, &kz_15b, C_TINTE);
   lv_obj_set_width(n, lv_pct(100));
   lv_label_set_long_mode(n, LV_LABEL_LONG_DOT);
   if (!j->ok) {
-    lv_obj_t *x = label(b, j->err[0] ? j->err : "Datei nicht lesbar", &kz_text_12, C_SCHINKEN);
+    lv_obj_t *x = label(b, j->err[0] ? j->err : "Datei nicht lesbar", &kz_13, C_FEHL);
     lv_obj_set_width(x, lv_pct(100));
     enable(PR.start, false);
     return;
@@ -2054,12 +2064,12 @@ static void prep_build(void) {
   else snprintf(d, sizeof d, "– min");
   snprintf(t, sizeof t, "%s%s%.0f g Filament", d, j->weight > 0 ? " · " : "", j->weight > 0 ? j->weight : 0);
   if (j->weight <= 0) snprintf(t, sizeof t, "%s", d);
-  label(b, t, &kz_text_12, C_GED);
-  overline(b, "// filament zuordnen");
+  label(b, t, &kz_13, C_MATT);
+  overline(b, "Filament zuordnen");
   int nused = 0;
   for (int i = 0; i < j->n; i++) if (j->f[i].used) nused++;
   if (!nused) {
-    lv_obj_t *x = label(b, "Die Datei nennt keine Filamente – gedruckt wird mit der Zuordnung, die der U1 gerade hat.", &kz_text_12, C_GED);
+    lv_obj_t *x = label(b, "Die Datei nennt keine Filamente – gedruckt wird mit der Zuordnung, die der U1 gerade hat.", &kz_13, C_MATT);
     lv_obj_set_width(x, lv_pct(100));
     lv_label_set_long_mode(x, LV_LABEL_LONG_WRAP);
   }
@@ -2079,13 +2089,13 @@ static void prep_build(void) {
     lv_obj_t *dot = box(r);
     lv_obj_set_size(dot, 18, 18);
     lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(dot, C(f->has_color ? f->color : C_WERKBANK), 0);
+    lv_obj_set_style_bg_color(dot, C(f->has_color ? f->color : C_GRUND), 0);
     lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(dot, C(C_LINIE), 0);
     lv_obj_set_style_border_width(dot, 1, 0);
     if (f->grams > 0) snprintf(t, sizeof t, "F%d · %s · %.0f g", i + 1, f->type[0] ? f->type : "?", f->grams);
     else snprintf(t, sizeof t, "F%d · %s", i + 1, f->type[0] ? f->type : "?");
-    lv_obj_t *fl = label(r, t, &kz_text_12b, C_TINTE);
+    lv_obj_t *fl = label(r, t, &kz_13b, C_TINTE);
     lv_obj_set_flex_grow(fl, 1);
     label(r, ICON_NEXT, &kz_icons_14, C_LINIE);
     lv_obj_t *bt = button(r, "", B_NORMAL, prep_tgt_cb, (void *)(intptr_t)i);
@@ -2103,18 +2113,18 @@ static void prep_build(void) {
     lv_obj_set_style_border_width(PR.tgt_sw[i], 1, 0);
     lv_obj_move_to_index(PR.tgt_sw[i], 0);
     PR.tgt[i] = bl;
-    lv_obj_set_style_text_font(bl, &kz_text_12b, 0);
+    lv_obj_set_style_text_font(bl, &kz_13b, 0);
     lv_obj_set_flex_grow(bl, 1);
     lv_label_set_long_mode(bl, LV_LABEL_LONG_DOT);
-    PR.warn[i] = label(c, "", &kz_text_12, C_EIGELB);
+    PR.warn[i] = label(c, "", &kz_13, C_WARN);
     lv_obj_set_width(PR.warn[i], lv_pct(100));
     lv_label_set_long_mode(PR.warn[i], LV_LABEL_LONG_WRAP);
   }
   if (nused) {
-    lv_obj_t *h = label(b, "Werkzeug antippen, um es zu wechseln.", &kz_text_12, C_GED);
+    lv_obj_t *h = label(b, "Kopf antippen, um ihn zu wechseln.", &kz_13, C_MATT);
     lv_obj_set_width(h, lv_pct(100));
   }
-  overline(b, "// vor dem druck");
+  overline(b, "Vor dem Druck");
   static const char *opts[3] = { "Bett vermessen", "Fluss kalibrieren (Pressure Advance)", "Zeitraffer aufnehmen" };
   for (int k = 0; k < 3; k++) {
     lv_obj_t *c = card(b);
@@ -2122,11 +2132,11 @@ static void prep_build(void) {
     lv_obj_set_style_pad_hor(c, 10, 0);
     lv_obj_set_flex_flow(c, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(c, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    label(c, opts[k], &kz_text_12, C_TINTE);
+    label(c, opts[k], &kz_13, C_TINTE);
     lv_obj_t *sw = lv_switch_create(c);
     lv_obj_set_size(sw, 46, 24);
     lv_obj_set_style_bg_color(sw, C(C_LINIE), 0);
-    lv_obj_set_style_bg_color(sw, C(C_LAUCH), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(sw, C(C_AKZENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
     if (PR.opt[k]) lv_obj_add_state(sw, LV_STATE_CHECKED);
     lv_obj_add_event_cb(sw, prep_opt_cb, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)k);
   }
@@ -2135,7 +2145,7 @@ static void prep_build(void) {
   lv_obj_set_style_pad_hor(pc, 10, 0);
   lv_obj_set_flex_flow(pc, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(pc, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  label(pc, "Pause einlegen", &kz_text_12, C_TINTE);
+  label(pc, "Pause einlegen", &kz_13, C_TINTE);
   if (PR.pause && PR.pause_z > 0) {
     char z[16];
     snprintf(z, sizeof z, "%.1f", PR.pause_z);
@@ -2150,7 +2160,7 @@ static void prep_build(void) {
 
 static void prep_frame(void) {
   lv_obj_t *b = ov_open(6, "Druck vorbereiten", true);
-  label(b, "Datei wird gelesen …", &kz_text_12, C_GED);
+  label(b, "Datei wird gelesen …", &kz_13, C_MATT);
   PR.start = button(OV.foot, "Drucken", B_GO, prep_start_cb, NULL);
   lv_obj_set_flex_grow(PR.start, 1);
   enable(PR.start, false);
@@ -2220,11 +2230,11 @@ static void detail_head(lv_obj_t *b, const thumb_t *t, const char *icon, const c
   lv_obj_t *c = col(r, 4);
   lv_obj_set_flex_grow(c, 1);
   lv_obj_set_height(c, LV_SIZE_CONTENT);
-  lv_obj_t *a = label(c, l1, &kz_text_12, C_GED);
+  lv_obj_t *a = label(c, l1, &kz_13, C_MATT);
   lv_obj_set_width(a, lv_pct(100));
   lv_label_set_long_mode(a, LV_LABEL_LONG_WRAP);
   if (l2 && *l2) {
-    lv_obj_t *x = label(c, l2, &kz_text_14b, c2);
+    lv_obj_t *x = label(c, l2, &kz_15b, c2);
     lv_obj_set_width(x, lv_pct(100));
     lv_label_set_long_mode(x, LV_LABEL_LONG_WRAP);
   }
@@ -2268,11 +2278,11 @@ static void file_detail_open(int i) {
 static void file_detail_cb(lv_event_t *e) { file_detail_open((int)(intptr_t)lv_event_get_user_data(e)); }
 
 static const char *hist_status(const char *s, uint32_t *color) {
-  *color = C_GED;
-  if (!strcmp(s, "completed")) { *color = C_LAUCH; return "fertig"; }
-  if (!strcmp(s, "cancelled")) { *color = C_EIGELB; return "abgebrochen"; }
-  if (!strcmp(s, "in_progress")) { *color = C_LAUCH; return "läuft"; }
-  if (!strcmp(s, "klippy_shutdown") || !strcmp(s, "klippy_disconnect") || !strcmp(s, "server_exit") || !strcmp(s, "error")) { *color = C_SCHINKEN; return "fehler"; }
+  *color = C_MATT;
+  if (!strcmp(s, "completed")) { *color = C_GUT; return "fertig"; }
+  if (!strcmp(s, "cancelled")) { *color = C_WARN; return "abgebrochen"; }
+  if (!strcmp(s, "in_progress")) { *color = C_GUT; return "läuft"; }
+  if (!strcmp(s, "klippy_shutdown") || !strcmp(s, "klippy_disconnect") || !strcmp(s, "server_exit") || !strcmp(s, "error")) { *color = C_FEHL; return "fehler"; }
   return s;
 }
 
@@ -2296,7 +2306,7 @@ static void hist_detail_cb(lv_event_t *e) {
   snprintf(t, sizeof t, "%.1f m", h->filament_mm / 1000.f);
   kv(b, "Filament", t);
   if (!h->exists) {
-    lv_obj_t *n = label(b, "Die Datei liegt nicht mehr auf dem Drucker.", &kz_text_12, C_GED);
+    lv_obj_t *n = label(b, "Die Datei liegt nicht mehr auf dem Drucker.", &kz_13, C_MATT);
     lv_obj_set_width(n, lv_pct(100));
     lv_label_set_long_mode(n, LV_LABEL_LONG_WRAP);
   } else {
@@ -2320,11 +2330,11 @@ static void pd_start_cb(lv_event_t *e) {
   confirm("Auftrag starten?", "PrintDock schickt die Datei an den Drucker und startet den Druck. Die Druckplatte muss frei und sauber sein.", "Starten", B_GO, do_pd_start);
 }
 static const char *pd_status_text(const pd_job_t *j, uint32_t *color) {
-  *color = C_GED;
-  if (!strcmp(j->status, "printing")) { *color = C_LAUCH; return "druckt"; }
-  if (!strcmp(j->status, "sending")) { *color = C_LAUCH; return "wird gesendet"; }
-  if (j->wait[0]) { *color = C_EIGELB; return j->wait; }
-  return j->mine ? "wartet · für diesen drucker" : "wartet · passt auf diesen drucker";
+  *color = C_MATT;
+  if (!strcmp(j->status, "printing")) { *color = C_GUT; return "druckt"; }
+  if (!strcmp(j->status, "sending")) { *color = C_GUT; return "wird gesendet"; }
+  if (j->wait[0]) { *color = C_WARN; return j->wait; }
+  return j->mine ? "wartet, für diesen Drucker" : "wartet, passt auf diesen Drucker";
 }
 static void pd_detail_cb(lv_event_t *e) {
   int i = (int)(intptr_t)lv_event_get_user_data(e);
@@ -2379,7 +2389,7 @@ static void jobs_rebuild(void) {
       if (f->weight_g > 0) snprintf(sub, sizeof sub, "%s · %.0f g%s%s", d, f->weight_g, f->materials[0] ? " · " : "", f->materials);
       else snprintf(sub, sizeof sub, "%s%s%s", d, f->materials[0] ? " · " : "", f->materials);
       fmt_date(meta, sizeof meta, f->modified);
-      list_item(J.list, &f->thumb, ICON_FILE, f->name, sub, meta, C_GED, file_detail_cb, (void *)(intptr_t)i);
+      list_item(J.list, &f->thumb, ICON_FILE, f->name, sub, meta, C_MATT, file_detail_cb, (void *)(intptr_t)i);
     }
   } else if (J.tab_sel == 1) {
     if (!SH) {
@@ -2466,11 +2476,11 @@ static void page_jobs(lv_obj_t *p) {
   lv_obj_t *tr = row(c, 6);
   for (int i = 0; i < 3; i++) {
     J.tab[i] = button(tr, job_tabs[i], B_NORMAL, jobs_tab_cb, (void *)(intptr_t)i);
-    lv_obj_set_height(J.tab[i], 34);
+    lv_obj_set_height(J.tab[i], 42);
     lv_obj_set_flex_grow(J.tab[i], 1);
   }
   J.refresh = button(tr, ICON_REFRESH, B_NORMAL, jobs_refresh_cb, NULL);
-  lv_obj_set_size(J.refresh, 44, 34);
+  lv_obj_set_size(J.refresh, 44, 42);
   lv_obj_set_style_text_font(lv_obj_get_child(J.refresh, 0), &kz_icons_14, 0);
   J.list = scroll_col(c, 6);
   lv_obj_set_flex_grow(J.list, 1);
@@ -2661,10 +2671,10 @@ static void sc_show(const state_t *st) {
       snprintf(b, sizeof b, "%s%s", d > 0 ? "+" : "", v);
     } else snprintf(b, sizeof b, "–");
     lv_label_set_text(SC.val[i], b);
-    lv_obj_set_style_text_color(SC.val[i], C(ok ? C_LAUCH : C_TINTE), 0);
+    lv_obj_set_style_text_color(SC.val[i], C(ok ? C_GUT : C_TINTE), 0);
     bool act = cur == i && (wait || !strcmp(p, "adjust_probe_refpoint"));
-    lv_obj_set_style_border_color(SC.corner[i], C(act ? C_LAUCH : C_LINIE), 0);
-    lv_obj_set_style_border_width(SC.corner[i], act ? 3 : 1, 0);
+    lv_obj_set_style_border_color(SC.corner[i], C(act ? C_AKZENT : C_LINIE), 0);
+    lv_obj_set_style_border_width(SC.corner[i], act ? 3 : 0, 0);
   }
   if (wait && cur >= 0 && cur < 4) {
     float n = st->screws.need;
@@ -2680,7 +2690,7 @@ static void sc_show(const state_t *st) {
       lv_label_set_text(SC.big, b);
       lv_label_set_text(SC.dir, n > 0 ? "Ecke zu tief: im Uhrzeigersinn drehen" : "Ecke zu hoch: gegen den Uhrzeigersinn drehen");
     }
-    lv_obj_set_style_text_color(SC.big, C(ok ? C_LAUCH : C_SCHINKEN), 0);
+    lv_obj_set_style_text_color(SC.big, C(ok ? C_GUT : C_FEHL), 0);
     lv_label_set_text(SC.hint, "Langsam drehen, der U1 misst laufend nach. Wird die Zahl größer, andersherum drehen.");
   } else {
     const char *h = "Bett wird gemessen …", *t = "Alle vier Ecken werden angetastet.";
@@ -2713,17 +2723,17 @@ static void screws_open(void) {
     lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(c, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(c, 4, 0);
-    label(c, sc_names[i], &kz_mono_10, C_GED);
-    SC.val[i] = label(c, "–", &kz_text_14b, C_TINTE);
+    label(c, sc_names[i], &kz_12, C_MATT);
+    SC.val[i] = label(c, "–", &kz_15b, C_TINTE);
     SC.corner[i] = c;
   }
   lv_obj_t *t = col(b, 6);
   lv_obj_set_flex_grow(t, 1);
   lv_obj_set_height(t, LV_SIZE_CONTENT);
-  SC.head = label(t, "", &kz_disp_16, C_TINTE);
-  SC.big = label(t, "", &kz_disp_30, C_SCHINKEN);
-  SC.dir = label(t, "", &kz_text_12b, C_TINTE);
-  SC.hint = label(t, "", &kz_text_12, C_GED);
+  SC.head = label(t, "", &kz_18b, C_TINTE);
+  SC.big = label(t, "", &kz_30b, C_FEHL);
+  SC.dir = label(t, "", &kz_13b, C_TINTE);
+  SC.hint = label(t, "", &kz_13, C_MATT);
   lv_obj_t *w[4] = { SC.head, SC.big, SC.dir, SC.hint };
   for (int i = 0; i < 4; i++) {
     lv_obj_set_width(w[i], lv_pct(100));
@@ -2926,17 +2936,17 @@ static void maint_pd_rebuild(void) {
   if (!M.pd_box) return;
   lv_obj_clean(M.pd_box);
   if (!SP || !SP->paired) {
-    lv_obj_t *t = label(M.pd_box, "Wartungspläne kommen aus PrintDock – dafür den Drucker in PrintDock koppeln („PrintDock Screen koppeln“).", &kz_text_12, C_GED);
+    lv_obj_t *t = label(M.pd_box, "Wartungspläne kommen aus PrintDock – dafür den Drucker in PrintDock koppeln („PrintDock Screen koppeln“).", &kz_13, C_MATT);
     lv_obj_set_width(t, lv_pct(100));
     lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
     return;
   }
   if (!SP->online) {
-    label(M.pd_box, "PrintDock gerade nicht erreichbar.", &kz_text_12, C_GED);
+    label(M.pd_box, "PrintDock gerade nicht erreichbar.", &kz_13, C_MATT);
     return;
   }
   if (!SP->ntasks) {
-    label(M.pd_box, "Für diesen Drucker ist in PrintDock keine Wartung angelegt.", &kz_text_12, C_GED);
+    label(M.pd_box, "Für diesen Drucker ist in PrintDock keine Wartung angelegt.", &kz_13, C_MATT);
     return;
   }
   for (int i = 0; i < SP->ntasks; i++) {
@@ -2947,7 +2957,7 @@ static void maint_pd_rebuild(void) {
     lv_obj_set_flex_flow(c, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(c, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(c, 8, 0);
-    uint32_t col_ = !strcmp(t->state, "due") ? C_SCHINKEN : !strcmp(t->state, "soon") ? C_EIGELB : C_LAUCH;
+    uint32_t col_ = !strcmp(t->state, "due") ? C_FEHL : !strcmp(t->state, "soon") ? C_WARN : C_GUT;
     lv_obj_t *dot = box(c);
     lv_obj_set_size(dot, 10, 10);
     lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
@@ -2956,13 +2966,13 @@ static void maint_pd_rebuild(void) {
     lv_obj_t *tc = col(c, 0);
     lv_obj_set_flex_grow(tc, 1);
     lv_obj_set_height(tc, LV_SIZE_CONTENT);
-    lv_obj_t *n = label(tc, t->title, &kz_text_12b, C_TINTE);
+    lv_obj_t *n = label(tc, t->title, &kz_13b, C_TINTE);
     lv_obj_set_width(n, lv_pct(100));
     lv_label_set_long_mode(n, LV_LABEL_LONG_DOT);
     char s[64];
     if (!strcmp(t->state, "due")) snprintf(s, sizeof s, "fällig (%d %%)", t->ratio);
     else snprintf(s, sizeof s, "noch %.0f %s", t->remaining, t->unit);
-    label(tc, s, &kz_mono_10, col_);
+    label(tc, s, &kz_12, col_);
     lv_obj_t *b = button(c, "Erledigt", !strcmp(t->state, "ok") ? B_NORMAL : B_GO, task_cb, (void *)(intptr_t)i);
     lv_obj_set_size(b, 84, 34);
   }
@@ -2996,7 +3006,7 @@ static void bm_fill(const mesh_t *m) {
       bool dark = ((c >> 16 & 255) * 54 + (c >> 8 & 255) * 183 + (c & 255) * 19) >> 8 < 140;
       snprintf(b, sizeof b, "%+.2f", z);
       if (b[2] == '.') b[2] = ',';
-      lv_obj_t *l = label(BM.map, b, &kz_mono_10, dark ? 0xFFFFFF : C_TINTE);
+      lv_obj_t *l = label(BM.map, b, &kz_12, dark ? 0xFFFFFF : C_TINTE);
       lv_obj_set_width(l, 34);
       lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
       lv_obj_set_pos(l, 2 + (int)(fx * (GV_PX - 38)), 4 + (int)(fy * (GV_PX - 21)));
@@ -3006,8 +3016,8 @@ static void bm_fill(const mesh_t *m) {
   lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
   snprintf(b, sizeof b, "%.2f", d);
   if (b[1] == '.') b[1] = ',';
-  label(r, b, &kz_disp_30, C_TINTE);
-  lv_obj_set_style_pad_bottom(label(r, "mm Unterschied", &kz_text_12, C_GED), 5, 0);
+  label(r, b, &kz_30b, C_TINTE);
+  lv_obj_set_style_pad_bottom(label(r, "mm Unterschied", &kz_13, C_MATT), 5, 0);
   const struct { const char *t; float v; } kvs[2] = { { "Höchster Punkt", m->hi }, { "Tiefster Punkt", m->lo } };
   for (int i = 0; i < 2; i++) {
     lv_obj_t *k = row(BM.side, 6);
@@ -3017,16 +3027,16 @@ static void bm_fill(const mesh_t *m) {
     lv_obj_set_style_radius(sq, 4, 0);
     lv_obj_set_style_bg_opa(sq, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(sq, C(mesh_color(m, kvs[i].v)), 0);
-    lv_obj_set_flex_grow(label(k, kvs[i].t, &kz_text_12, C_GED), 1);
+    lv_obj_set_flex_grow(label(k, kvs[i].t, &kz_13, C_MATT), 1);
     snprintf(b, sizeof b, "%+.2f", kvs[i].v);
     if (b[2] == '.') b[2] = ',';
-    label(k, b, &kz_text_12b, C_TINTE);
+    label(k, b, &kz_13b, C_TINTE);
   }
   // Schräglage (Ecken) von Wölbung unterscheiden: nur gegen Schräglage helfen die Schrauben
   float c[4] = { m->z[0][0], m->z[0][m->nx - 1], m->z[m->ny - 1][m->nx - 1], m->z[m->ny - 1][0] }, lo = c[0], hi = c[0];
   for (int i = 1; i < 4; i++) lo = c[i] < lo ? c[i] : lo, hi = c[i] > hi ? c[i] : hi;
   lv_obj_t *t = label(BM.side, d <= 0.25f ? "Das Bett ist schön eben." : hi - lo > 0.25f ? "Die Ecken sind ungleich hoch. Bettschrauben einstellen lohnt sich."
-                                                                      : "Die Ecken passen, das Bett ist etwas gewölbt. Das gleicht der U1 beim Drucken aus.", &kz_text_12, C_TINTE);
+                                                                      : "Die Ecken passen, das Bett ist etwas gewölbt. Das gleicht der U1 beim Drucken aus.", &kz_13, C_TINTE);
   lv_obj_set_width(t, lv_pct(100));
   lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
   lv_obj_set_style_pad_ver(t, 4, 0);
@@ -3048,7 +3058,7 @@ static void mesh_open(lv_event_t *e) {
   BM.map = card(b);
   lv_obj_set_size(BM.map, GV_PX + 2, GV_PX + 2);
   BM.cv = canvas_new(BM.map);
-  BM.msg = label(BM.map, "Wird geladen …", &kz_text_12, C_GED);
+  BM.msg = label(BM.map, "Wird geladen …", &kz_13, C_MATT);
   lv_obj_set_width(BM.msg, 210);
   lv_label_set_long_mode(BM.msg, LV_LABEL_LONG_WRAP);
   lv_obj_set_style_text_align(BM.msg, LV_TEXT_ALIGN_CENTER, 0);
@@ -3083,12 +3093,12 @@ static void page_maint(lv_obj_t *p) {
   lv_obj_set_style_pad_hor(sc, 10, 0);
   lv_obj_set_flex_flow(sc, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(sc, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  label(sc, "Drucker", &kz_text_12, C_TINTE);
-  M.state_lbl = label(sc, "", &kz_mono_10, C_LAUCH);
+  label(sc, "Drucker", &kz_13, C_TINTE);
+  M.state_lbl = label(sc, "", &kz_12, C_AKZENT);
   M.quit_btn = button(sc, "Beenden", B_RED, quit_cb, NULL);
   lv_obj_set_size(M.quit_btn, 84, 28);
   show(M.quit_btn, false);
-  overline(c, "// kalibrieren");
+  overline(c, "Kalibrieren");
   static const char *titles[5] = { "Bett vermessen", "Düsenversatz (XY)", "Resonanz (Input Shaping)", "Pressure Advance (Fluss)", "Bettschrauben einstellen" };
   static const char *texts[5] = { "Höhenkarte der Druckplatte · ca. 10 min", "Vier Düsen zueinander ausrichten · ca. 20 min", "Schwingungen messen und ausgleichen · ca. 5 min",
                                   "Druckausgleich je geladener Düse · ca. 4 min/Düse", "Geführt, Ecke für Ecke · vor dem Vermessen" };
@@ -3096,24 +3106,25 @@ static void page_maint(lv_obj_t *p) {
   for (int n = 0; n < 5; n++) {
     int i = order[n];
     lv_obj_t *k = card(c);
-    lv_obj_set_size(k, lv_pct(100), 52);
-    lv_obj_set_style_pad_hor(k, 10, 0);
+    lv_obj_set_size(k, lv_pct(100), 58);
+    lv_obj_set_style_pad_left(k, 10, 0);
+    lv_obj_set_style_pad_right(k, 7, 0);
     lv_obj_set_flex_flow(k, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(k, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_t *tc = col(k, 0);
     lv_obj_set_flex_grow(tc, 1);
     lv_obj_set_height(tc, LV_SIZE_CONTENT);
-    label(tc, titles[i], &kz_text_12b, C_TINTE);
-    label(tc, texts[i], &kz_text_12, C_GED);
+    label(tc, titles[i], &kz_13b, C_TINTE);
+    label(tc, texts[i], &kz_13, C_MATT);
     if (i == 0) {
       lv_obj_t *mb = button(k, "Karte", B_NORMAL, mesh_open, NULL);
-      lv_obj_set_size(mb, 62, 34);
+      lv_obj_set_size(mb, 62, 44);
       lv_obj_set_style_margin_right(mb, 6, 0);
     }
     M.cal_btn[i] = button(k, "Starten", B_NORMAL, cal_cb, (void *)(intptr_t)i);
-    lv_obj_set_size(M.cal_btn[i], 84, 34);
+    lv_obj_set_size(M.cal_btn[i], 84, 44);
   }
-  overline(c, "// wartung aus printdock");
+  overline(c, "Wartung aus PrintDock");
   M.pd_box = col(c, 6);
   lv_obj_set_size(M.pd_box, lv_pct(100), LV_SIZE_CONTENT);
   maint_pd_rebuild();
@@ -3130,8 +3141,8 @@ static void update_maint(const state_t *st) {
 // ---------------------------------------------------------------- Seite: Steuerung
 
 static struct {
-  lv_obj_t *step_btn[4], *move_btn[10], *lock, *fan_btn, *light_btn;
-  int step;
+  lv_obj_t *step_btn[4], *move_btn[8], *fan_btn[3], *light_btn;
+  int step, fan_sel;
 } K;
 static const float steps[4] = { 0.1f, 1, 10, 50 };
 
@@ -3148,21 +3159,18 @@ static void jog_cb(lv_event_t *e) {
   bool homed = g_state.homed_xyz;
   state_unlock();
   if (!homed) {
-    toast("Zuerst eine Referenzfahrt machen");
+    toast("Zuerst in die Grundstellung fahren");
     return;
   }
   float d = steps[K.step] * (ax[1] == '-' ? -1 : 1);
   int f = ax[0] == 'Z' ? 600 : 6000;
   mr_gcode("G91\nG1 %c%.1f F%d\nG90", ax[0], d, f);
 }
-static void home_cb(lv_event_t *e) { (void)e; mr_gcode("G28"); toast("Referenzfahrt …"); }
+static void home_cb(lv_event_t *e) { (void)e; mr_gcode("G28"); toast("Fährt in die Grundstellung …"); }
 static void motors_cb(lv_event_t *e) { (void)e; mr_gcode("M84"); toast("Motoren aus"); }
 static void fan_cb(lv_event_t *e) {
-  (void)e;
-  state_lock();
-  float f = g_state.fan;
-  state_unlock();
-  mr_gcode(f > 0.01f ? "M107" : "M106 S255");
+  static const char *g[3] = { "M107", "M106 S128", "M106 S255" };
+  mr_gcode("%s", g[(int)(intptr_t)lv_event_get_user_data(e)]);
 }
 
 static lv_obj_t *small_btn(lv_obj_t *parent, const char *txt, btn_kind_t k, lv_event_cb_t cb, void *ud, int w, int h) {
@@ -3171,62 +3179,64 @@ static lv_obj_t *small_btn(lv_obj_t *parent, const char *txt, btn_kind_t k, lv_e
   return b;
 }
 
+// Beschriftung und eine Reihe gleich breiter Knöpfe
+static lv_obj_t *wahl(lv_obj_t *parent, const char *txt) {
+  lv_obj_t *c = col(parent, 3);
+  lv_obj_set_size(c, lv_pct(100), LV_SIZE_CONTENT);
+  lv_obj_t *l = label(c, txt, &kz_13, C_MATT);
+  lv_obj_set_width(l, lv_pct(100));
+  return row(c, 4);
+}
+static lv_obj_t *wahl_btn(lv_obj_t *r, const char *txt, lv_event_cb_t cb, void *ud) {
+  lv_obj_t *b = small_btn(r, txt, B_NORMAL, cb, ud, 10, 42);
+  lv_obj_set_flex_grow(b, 1);
+  return b;
+}
 static void page_control(lv_obj_t *p) {
   lv_obj_t *c = col(p, 8);
   lv_obj_set_size(c, lv_pct(100), lv_pct(100));
-  lv_obj_t *r = row(c, 10);
-  // XY-Kreuz
-  lv_obj_t *pad = card(r);
-  lv_obj_set_size(pad, 3 * 46 + 2 * 5 + 16, 3 * 40 + 2 * 5 + 16);
-  lv_obj_set_style_pad_all(pad, 8, 0);
-  static const char *xy[] = { "Y+", "X-", "X+", "Y-" };
-  static const int xyp[4][2] = { { 1, 0 }, { 0, 1 }, { 2, 1 }, { 1, 2 } };
-  static const char *xyl[] = { "Y+", "X−", "X+", "Y−" };
-  for (int i = 0; i < 4; i++) {
-    K.move_btn[i] = small_btn(pad, xyl[i], B_NORMAL, jog_cb, (void *)xy[i], 46, 40);
-    lv_obj_set_pos(K.move_btn[i], xyp[i][0] * 51, xyp[i][1] * 45);
+  lv_obj_t *r = row(c, 14);
+  lv_obj_set_flex_grow(r, 1);
+  // Pfeile: Fläche links, Höhe rechts daneben
+  lv_obj_t *pad = box(r);
+  lv_obj_set_size(pad, 218, lv_pct(100));
+  static const struct { const lv_image_dsc_t *bild; const char *achse; int x, y; } pf[6] = {
+    { &sym_hoch, "Y+", 1, 0 }, { &sym_links, "X-", 0, 1 }, { &sym_rechts, "X+", 2, 1 }, { &sym_runter, "Y-", 1, 2 }, { &sym_hoch, "Z+", 3, 0 }, { &sym_runter, "Z-", 3, 2 } };
+  for (int i = 0; i < 6; i++) {
+    lv_obj_t *b = small_btn(pad, "", B_NORMAL, jog_cb, (void *)pf[i].achse, 50, 64);
+    lv_obj_set_pos(b, pf[i].x * 56, pf[i].y * 69);
+    lv_obj_t *im = lv_image_create(b);
+    lv_image_set_src(im, pf[i].bild);
+    lv_obj_set_style_image_recolor(im, C(C_TINTE), 0);
+    lv_obj_set_style_image_recolor_opa(im, LV_OPA_COVER, 0);
+    lv_obj_center(im);
+    K.move_btn[i] = b;
   }
-  K.move_btn[4] = small_btn(pad, ICON_HOME, B_NORMAL, home_cb, NULL, 46, 40);
-  lv_obj_set_style_text_font(lv_obj_get_child(K.move_btn[4], 0), &kz_icons_14, 0);
-  lv_obj_set_pos(K.move_btn[4], 51, 45);
-  // Z
-  lv_obj_t *z = card(r);
-  lv_obj_set_size(z, 46 + 16, 3 * 40 + 2 * 5 + 16);
-  lv_obj_set_style_pad_all(z, 8, 0);
-  static const char *zz[] = { "Z+", "Z-" };
-  K.move_btn[5] = small_btn(z, "Z+", B_NORMAL, jog_cb, (void *)zz[0], 46, 40);
-  lv_obj_t *zl = label(z, "z", &kz_mono_10, C_GED);
-  lv_obj_align(zl, LV_ALIGN_CENTER, 0, 0);
-  K.move_btn[6] = small_btn(z, "Z−", B_NORMAL, jog_cb, (void *)zz[1], 46, 40);
-  lv_obj_set_pos(K.move_btn[6], 0, 90);
-  // Schritt + Vorheizen
-  lv_obj_t *right = col(r, 5);
+  lv_obj_set_pos(label(pad, "Fläche", &kz_13, C_MATT), 61, 93);
+  lv_obj_set_pos(label(pad, "Höhe", &kz_13, C_MATT), 178, 93);
+  // Schritt, Vorheizen, Lüfter
+  lv_obj_t *right = col(r, 0);
   lv_obj_set_flex_grow(right, 1);
-  lv_obj_set_height(right, LV_SIZE_CONTENT);
-  overline(right, "// schritt mm");
-  lv_obj_t *sr = row(right, 4);
+  lv_obj_set_height(right, lv_pct(100));
+  lv_obj_set_flex_align(right, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+  lv_obj_t *sr = wahl(right, "Schritt in mm");
   static const char *sl[] = { "0,1", "1", "10", "50" };
-  for (int i = 0; i < 4; i++) {
-    K.step_btn[i] = small_btn(sr, sl[i], B_NORMAL, step_cb, (void *)(intptr_t)i, 10, 34);
-    lv_obj_set_flex_grow(K.step_btn[i], 1);
-  }
-  overline(right, "// vorheizen");
-  lv_obj_t *hr = row(right, 4);
-  lv_obj_set_flex_grow(small_btn(hr, "PLA", B_NORMAL, pla_cb, NULL, 10, 34), 1);
-  lv_obj_set_flex_grow(small_btn(hr, "PETG", B_NORMAL, petg_cb, NULL, 10, 34), 1);
-  lv_obj_set_flex_grow(small_btn(hr, "Aus", B_NORMAL, cool_cb, NULL, 10, 34), 1);
-  K.lock = overline(right, "// gesperrt: druck läuft");
-  lv_obj_t *sp = box(c);
-  lv_obj_set_flex_grow(sp, 1);
-  lv_obj_t *br = row(c, 8);
-  K.move_btn[7] = button(br, "Referenzfahrt", B_NORMAL, home_cb, NULL);
+  for (int i = 0; i < 4; i++) K.step_btn[i] = wahl_btn(sr, sl[i], step_cb, (void *)(intptr_t)i);
+  lv_obj_t *hr = wahl(right, "Vorheizen");
+  wahl_btn(hr, "PLA", pla_cb, NULL);
+  wahl_btn(hr, "PETG", petg_cb, NULL);
+  wahl_btn(hr, "Aus", cool_cb, NULL);
+  lv_obj_t *lr = wahl(right, "Lüfter");
+  static const char *ll[] = { "Aus", "50 %", "100 %" };
+  for (int i = 0; i < 3; i++) K.fan_btn[i] = wahl_btn(lr, ll[i], fan_cb, (void *)(intptr_t)i);
+  K.fan_sel = -1;
+  lv_obj_t *br = row(c, 6);
+  K.move_btn[6] = button(br, "Grundstellung", B_NORMAL, home_cb, NULL);
   K.light_btn = button(br, "Licht", B_NORMAL, light_cb, NULL);
-  K.fan_btn = button(br, "Lüfter an", B_NORMAL, fan_cb, NULL);
-  K.move_btn[8] = button(br, "Motoren aus", B_NORMAL, motors_cb, NULL);
-  lv_obj_set_flex_grow(K.move_btn[7], 1);
+  K.move_btn[7] = button(br, "Motoren aus", B_NORMAL, motors_cb, NULL);
+  lv_obj_set_flex_grow(K.move_btn[6], 1);
   lv_obj_set_flex_grow(K.light_btn, 1);
-  lv_obj_set_flex_grow(K.fan_btn, 1);
-  lv_obj_set_flex_grow(K.move_btn[8], 1);
+  lv_obj_set_flex_grow(K.move_btn[7], 1);
   K.step = 2;
   lv_obj_add_style(K.step_btn[2], &st_btn_go, 0);
 }
@@ -3234,11 +3244,17 @@ static void page_control(lv_obj_t *p) {
 static void update_control(const state_t *st) {
   bool printing = st->job == JOB_PRINTING || st->job == JOB_PAUSED;
   bool ok = st->klippy == KLIPPY_READY && !printing;
-  for (int i = 0; i < 9; i++) if (K.move_btn[i]) enable(K.move_btn[i], ok);
-  show(K.lock, printing);
+  for (int i = 0; i < 8; i++) enable(K.move_btn[i], ok);
+  lv_label_set_text(title_lbl, printing ? "Steuern gesperrt, Druck läuft" : page_titles[PAGE_CONTROL]);
   show(K.light_btn, light_available(st));
   btn_text(K.light_btn, st->light == 1 ? "Licht aus" : "Licht an");
-  btn_text(K.fan_btn, st->fan > 0.01f ? "Lüfter aus" : "Lüfter an");
+  int f = st->fan < 0.01f ? 0 : st->fan < 0.75f ? 1 : 2;
+  if (f == K.fan_sel) return;
+  K.fan_sel = f;
+  for (int i = 0; i < 3; i++) {
+    lv_obj_remove_style(K.fan_btn[i], &st_btn_go, 0);
+    if (i == f) lv_obj_add_style(K.fan_btn[i], &st_btn_go, 0);
+  }
 }
 
 // ---------------------------------------------------------------- Seite: Einstellungen
@@ -3306,11 +3322,11 @@ static const int sleep_steps[] = { 0, 2, 5, 10, 30 };
 
 static lv_obj_t *set_row(lv_obj_t *parent, const char *name) {
   lv_obj_t *c = card(parent);
-  lv_obj_set_size(c, lv_pct(100), 36);
-  lv_obj_set_style_pad_hor(c, 10, 0);
+  lv_obj_set_size(c, lv_pct(100), 44);
+  lv_obj_set_style_pad_hor(c, 12, 0);
   lv_obj_set_flex_flow(c, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(c, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  label(c, name, &kz_text_12, C_TINTE);
+  label(c, name, &kz_13, C_TINTE);
   return c;
 }
 static void alarm_sw_cb(lv_event_t *e) {
@@ -3429,20 +3445,63 @@ static void update_tick(void) {
   }
 }
 
+// Akzentfarbe wählen: gilt sofort, dafür wird die Oberfläche neu aufgebaut
+static void akzent_neu(void *u) {
+  (void)u;
+  ui_create();
+  ui_show(PAGE_SETTINGS);
+  toast("Akzentfarbe geändert");
+}
+static void akzent_pick(lv_event_t *e) {
+  g_cfg.accent = (int)(intptr_t)lv_event_get_user_data(e);
+  akzent_setzen((uint32_t)g_cfg.accent);
+  config_save();
+  ov_close(NULL);
+  lv_async_call(akzent_neu, NULL);
+}
+static void akzent_open(lv_event_t *e) {
+  (void)e;
+  lv_obj_t *b = ov_open(16, "Akzentfarbe", false);
+  lv_obj_t *g = row(b, 8);
+  lv_obj_set_flex_flow(g, LV_FLEX_FLOW_ROW_WRAP);
+  lv_obj_set_style_pad_row(g, 8, 0);
+  for (int i = 0; i < F_AKZENTE; i++) {
+    bool on = (uint32_t)g_cfg.accent == akzent_liste[i].farbe;
+    lv_obj_t *k = card(g);
+    lv_obj_set_size(k, 108, 88);
+    lv_obj_add_flag(k, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_style(k, &st_btn_pr, LV_STATE_PRESSED);
+    lv_obj_add_event_cb(k, akzent_pick, LV_EVENT_CLICKED, (void *)(intptr_t)akzent_liste[i].farbe);
+    if (on) {
+      lv_obj_set_style_border_width(k, 3, 0);
+      lv_obj_set_style_border_color(k, C(C_AKZENT), 0);
+    }
+    lv_obj_t *f = box(k);
+    lv_obj_set_size(f, 84, 40);
+    lv_obj_set_style_radius(f, 6, 0);
+    lv_obj_set_style_bg_color(f, C(akzent_liste[i].farbe), 0);
+    lv_obj_set_style_bg_opa(f, LV_OPA_COVER, 0);
+    lv_obj_align(f, LV_ALIGN_TOP_MID, 0, on ? 7 : 10);
+    lv_obj_align(label(k, akzent_liste[i].name, &kz_13b, C_TINTE), LV_ALIGN_BOTTOM_MID, 0, on ? -5 : -8);
+  }
+  lv_obj_t *t = label(b, "Färbt Leiste, Knöpfe und Balken. Grün, Gelb und Rot für den Zustand bleiben, wie sie sind.", &kz_13, C_MATT);
+  lv_obj_set_width(t, lv_pct(100));
+  lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
+}
 static void page_settings(lv_obj_t *p) {
   lv_obj_t *c = scroll_col(p, 6);
   lv_obj_set_height(c, lv_pct(100));
   lv_obj_t *r = set_row(c, "PrintDock");
-  E.pd_val = label(r, "", &kz_mono_10, C_GED);
+  E.pd_val = label(r, "", &kz_12, C_MATT);
   E.upd_row = set_row(c, "Neue Version");
   lv_obj_add_flag(E.upd_row, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_event_cb(E.upd_row, upd_cb, LV_EVENT_CLICKED, NULL);
-  E.upd_val = label(E.upd_row, "", &kz_mono_10, C_FLAECHE);
+  E.upd_val = label(E.upd_row, "", &kz_12, C_FLAECHE);
   lv_obj_add_style(E.upd_val, &st_chip, 0);
-  lv_obj_set_style_bg_color(E.upd_val, C(C_LAUCH), 0);
+  lv_obj_set_style_bg_color(E.upd_val, C(C_AKZENT), 0);
   lv_obj_set_style_text_color(E.upd_val, C(C_FLAECHE), 0);
   r = set_row(c, "Moonraker");
-  E.mr_val = label(r, "", &kz_mono_10, C_GED);
+  E.mr_val = label(r, "", &kz_12, C_MATT);
   r = set_row(c, "Helligkeit");
   E.slider = lv_slider_create(r);
   lv_obj_remove_style_all(E.slider);
@@ -3452,12 +3511,12 @@ static void page_settings(lv_obj_t *p) {
   lv_obj_set_style_radius(E.slider, 4, LV_PART_MAIN);
   lv_obj_set_style_border_color(E.slider, C(C_LINIE), LV_PART_MAIN);
   lv_obj_set_style_border_width(E.slider, 1, LV_PART_MAIN);
-  lv_obj_set_style_bg_color(E.slider, C(C_LAUCH), LV_PART_INDICATOR);
+  lv_obj_set_style_bg_color(E.slider, C(C_AKZENT), LV_PART_INDICATOR);
   lv_obj_set_style_bg_opa(E.slider, LV_OPA_COVER, LV_PART_INDICATOR);
   lv_obj_set_style_radius(E.slider, 4, LV_PART_INDICATOR);
   lv_obj_set_style_bg_color(E.slider, C(C_FLAECHE), LV_PART_KNOB);
   lv_obj_set_style_bg_opa(E.slider, LV_OPA_COVER, LV_PART_KNOB);
-  lv_obj_set_style_border_color(E.slider, C(C_LAUCH), LV_PART_KNOB);
+  lv_obj_set_style_border_color(E.slider, C(C_AKZENT), LV_PART_KNOB);
   lv_obj_set_style_border_width(E.slider, 2, LV_PART_KNOB);
   lv_obj_set_style_radius(E.slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
   lv_obj_set_style_pad_all(E.slider, 7, LV_PART_KNOB);
@@ -3466,47 +3525,54 @@ static void page_settings(lv_obj_t *p) {
   lv_slider_set_value(E.slider, g_cfg.brightness, LV_ANIM_OFF);
   lv_obj_add_event_cb(E.slider, bright_cb, LV_EVENT_VALUE_CHANGED, NULL);
   lv_obj_add_event_cb(E.slider, bright_cb, LV_EVENT_RELEASED, NULL);
+  r = set_row(c, "Akzentfarbe");
+  lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(r, akzent_open, LV_EVENT_CLICKED, NULL);
+  const char *an = "eigene";
+  for (int i = 0; i < F_AKZENTE; i++)
+    if (akzent_liste[i].farbe == (uint32_t)g_cfg.accent) an = akzent_liste[i].name;
+  lv_obj_add_style(label(r, an, &kz_12, C_MATT), &st_chip, 0);
   r = set_row(c, "Ruhe nach");
   lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(r, sleep_cb, LV_EVENT_CLICKED, NULL);
-  E.sleep_btn = label(r, "", &kz_mono_10, C_GED);
+  E.sleep_btn = label(r, "", &kz_12, C_MATT);
   lv_obj_add_style(E.sleep_btn, &st_chip, 0);
   sleep_text();
   r = set_row(c, "In Ruhe ist das Display");
   lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(r, mode_cb, LV_EVENT_CLICKED, NULL);
-  E.mode_btn = label(r, "", &kz_mono_10, C_GED);
+  E.mode_btn = label(r, "", &kz_12, C_MATT);
   lv_obj_add_style(E.mode_btn, &st_chip, 0);
   r = set_row(c, "Großer Alarm bei Störung und Pause");
   lv_obj_t *asw = lv_switch_create(r);
   lv_obj_set_size(asw, 46, 24);
   lv_obj_set_style_bg_color(asw, C(C_LINIE), 0);
-  lv_obj_set_style_bg_color(asw, C(C_LAUCH), LV_PART_INDICATOR | LV_STATE_CHECKED);
+  lv_obj_set_style_bg_color(asw, C(C_AKZENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
   if (g_cfg.alarm) lv_obj_add_state(asw, LV_STATE_CHECKED);
   lv_obj_add_event_cb(asw, alarm_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
   r = set_row(c, "Nachts aus");
   lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(r, night_cb, LV_EVENT_CLICKED, NULL);
-  E.night_btn = label(r, "", &kz_mono_10, C_GED);
+  E.night_btn = label(r, "", &kz_12, C_MATT);
   lv_obj_add_style(E.night_btn, &st_chip, 0);
   mode_text();
   static const char *info_names[4] = { "Name im Netz", "Klipper", "Moonraker-Version", "Speicher frei" };
   for (int i = 0; i < 4; i++) {
     r = set_row(c, info_names[i]);
-    E.info_val[i] = label(r, "…", &kz_mono_10, C_GED);
+    E.info_val[i] = label(r, "…", &kz_12, C_MATT);
   }
   r = set_row(c, "Korrektur „Teil überspringen“");
-  E.fix_val = label(r, "", &kz_mono_10, C_GED);
+  E.fix_val = label(r, "", &kz_12, C_MATT);
   int fx = skip_fix();
   lv_label_set_text(E.fix_val, fx == 1 ? "aktiv" : fx == 0 ? "nach Drucker-Neustart" : "nicht aktiv");
-  lv_obj_set_style_text_color(E.fix_val, C(fx == 1 ? C_LAUCH : C_GED), 0);
-  overline(c, "// druck-einstellungen");
+  lv_obj_set_style_text_color(E.fix_val, C(fx == 1 ? C_GUT : C_MATT), 0);
+  overline(c, "Druck-einstellungen");
   for (int i = 0; i < PF_N; i++) {
     r = set_row(c, pref_names[i]);
     E.pref_sw[i] = lv_switch_create(r);
     lv_obj_set_size(E.pref_sw[i], 46, 24);
     lv_obj_set_style_bg_color(E.pref_sw[i], C(C_LINIE), 0);
-    lv_obj_set_style_bg_color(E.pref_sw[i], C(C_LAUCH), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(E.pref_sw[i], C(C_AKZENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
     lv_obj_add_event_cb(E.pref_sw[i], pref_cb, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)i);
     if (i == PF_ENTANGLE) {
       lv_obj_t *r2 = row(c, 8);
@@ -3517,7 +3583,7 @@ static void page_settings(lv_obj_t *p) {
   }
   E.ai_box = col(c, 6);
   lv_obj_set_size(E.ai_box, lv_pct(100), LV_SIZE_CONTENT);
-  overline(E.ai_box, "// ki-überwachung");
+  overline(E.ai_box, "KI-Überwachung");
   for (int i = 0; i < 4; i++) {
     r = set_row(E.ai_box, ai_names[i]);
     lv_obj_set_height(r, 40);
@@ -3530,35 +3596,34 @@ static void page_settings(lv_obj_t *p) {
     E.ai_sw[i] = lv_switch_create(r);
     lv_obj_set_size(E.ai_sw[i], 46, 24);
     lv_obj_set_style_bg_color(E.ai_sw[i], C(C_LINIE), 0);
-    lv_obj_set_style_bg_color(E.ai_sw[i], C(C_LAUCH), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(E.ai_sw[i], C(C_AKZENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
     lv_obj_add_event_cb(E.ai_sw[i], ai_cb, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)i);
   }
-  overline(c, "// oberfläche");
+  overline(c, "Oberfläche");
   lv_obj_t *br = row(c, 8);
   stock_btn = button(br, "Snapmaker-Oberfläche", B_NORMAL, stock_cb, NULL);
   lv_obj_set_flex_grow(stock_btn, 1);
   lv_obj_set_flex_grow(button(br, "Screen neu starten", B_NORMAL, restart_cb, NULL), 1);
-  overline(c, "// drucker");
+  overline(c, "Drucker");
   br = row(c, 8);
   E.sys_btn[0] = button(br, "Drucker neu starten", B_NORMAL, reboot_cb, NULL);
   E.sys_btn[1] = button(br, "Herunterfahren", B_NORMAL, shutdown_cb, NULL);
   lv_obj_set_flex_grow(E.sys_btn[0], 1);
   lv_obj_set_flex_grow(E.sys_btn[1], 1);
-  lv_obj_t *foot = label(c, "EIN CODEGULASCH-PROJEKT  ·  printdock screen " PDS_VERSION, &kz_mono_10, C_GED);
-  lv_obj_set_style_text_letter_space(foot, 1, 0);
+  lv_obj_t *foot = label(c, "PrintDock Screen " PDS_VERSION ", ein codegulasch-Projekt", &kz_12, C_MATT);
   lv_obj_set_width(foot, lv_pct(100));
   lv_obj_set_style_text_align(foot, LV_TEXT_ALIGN_CENTER, 0);
 }
 
 static void pd_text(char *b, size_t n, uint32_t *color) {
-  *color = C_GED;
+  *color = C_MATT;
   if (!SP || !SP->paired) snprintf(b, n, "nicht gekoppelt");
-  else if (!SP->online) snprintf(b, n, "nicht erreichbar"), *color = C_SCHINKEN;
-  else snprintf(b, n, "verbunden · %s", SP->name[0] ? SP->name : SP->url), *color = C_LAUCH;
+  else if (!SP->online) snprintf(b, n, "nicht erreichbar"), *color = C_FEHL;
+  else snprintf(b, n, "verbunden · %s", SP->name[0] ? SP->name : SP->url), *color = C_GUT;
 }
 
 static void update_settings(const state_t *st) {
-  const char *k = !st->mr_online ? "keine verbindung" : st->klippy == KLIPPY_READY ? "verbunden · klipper bereit" : st->klippy == KLIPPY_STARTUP ? "verbunden · klipper startet" : "verbunden · klipper gestoppt";
+  const char *k = !st->mr_online ? "keine Verbindung" : st->klippy == KLIPPY_READY ? "verbunden, Klipper bereit" : st->klippy == KLIPPY_STARTUP ? "verbunden, Klipper startet" : "verbunden, Klipper gestoppt";
   lv_label_set_text(E.mr_val, k);
   bool printing = st->job == JOB_PRINTING || st->job == JOB_PAUSED;
   enable(stock_btn, !printing);
@@ -3607,7 +3672,7 @@ static void update_settings(const state_t *st) {
     else snprintf(v, sizeof v, "–");
     lv_label_set_text(E.info_val[3], v);
   }
-  lv_obj_set_style_text_color(E.mr_val, C(st->mr_online && st->klippy == KLIPPY_READY ? C_LAUCH : C_GED), 0);
+  lv_obj_set_style_text_color(E.mr_val, C(st->mr_online && st->klippy == KLIPPY_READY ? C_GUT : C_MATT), 0);
 }
 
 
@@ -3617,11 +3682,11 @@ static lv_obj_t *status_box, *sb_val[5];
 
 static void update_status_icons(const state_t *st) {
   show(ic_cam, st->camera >= 0);
-  lv_obj_set_style_text_color(ic_cam, C(st->camera == 1 ? C_LAUCH : C_GED), 0);
+  lv_obj_set_style_text_color(ic_cam, C(st->camera == 1 ? C_GUT : C_MATT), 0);
   show(ic_wifi, st->wifi.present);
-  uint32_t wc = !st->wifi.up ? C_SCHINKEN : st->wifi.quality >= 45 ? C_LAUCH : C_EIGELB;
+  uint32_t wc = !st->wifi.up ? C_FEHL : st->wifi.quality >= 45 ? C_GUT : C_WARN;
   lv_obj_set_style_text_color(ic_wifi, C(wc), 0);
-  lv_obj_set_style_text_color(ic_prn, C(st->mr_online && st->klippy == KLIPPY_READY ? C_LAUCH : st->mr_online ? C_EIGELB : C_SCHINKEN), 0);
+  lv_obj_set_style_text_color(ic_prn, C(st->mr_online && st->klippy == KLIPPY_READY ? C_GUT : st->mr_online ? C_WARN : C_FEHL), 0);
 }
 
 static void status_close(lv_event_t *e) {
@@ -3663,7 +3728,7 @@ static void status_cb(lv_event_t *e) {
   lv_obj_set_style_pad_row(c, 6, 0);
   lv_obj_t *h = row(c, 8);
   lv_obj_set_flex_align(h, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  label(h, "Verbindungen", &kz_disp_16, C_TINTE);
+  label(h, "Verbindungen", &kz_18b, C_TINTE);
   lv_obj_t *x = button(h, ICON_CLOSE, B_NORMAL, status_close, NULL);
   lv_obj_set_size(x, 36, 32);
   lv_obj_set_style_text_font(lv_obj_get_child(x, 0), &kz_icons_14, 0);
@@ -3675,8 +3740,8 @@ static void status_cb(lv_event_t *e) {
     lv_obj_set_style_border_width(r, 1, 0);
     lv_obj_set_style_border_side(r, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_style_pad_top(r, 5, 0);
-    label(r, names[i], &kz_text_12, C_TINTE);
-    sb_val[i] = label(r, "", &kz_mono_10, C_GED);
+    label(r, names[i], &kz_13, C_TINTE);
+    sb_val[i] = label(r, "", &kz_12, C_MATT);
   }
   state_t st;
   state_lock();
@@ -3738,7 +3803,7 @@ static void fe_save(lv_event_t *e) {
   mr_gcode("SET_PRINT_FILAMENT_CONFIG CONFIG_EXTRUDER=%d VENDOR=%s FILAMENT_TYPE=%s FILAMENT_SUBTYPE=%s FILAMENT_COLOR_RGBA=%06lXFF",
            FE.slot, FE.vendor, FE.type, FE.sub, (unsigned long)(FE.color & 0xFFFFFF));
   char b[80];
-  snprintf(b, sizeof b, "T%d: %s%s%s gespeichert", FE.slot, FE.type, FE.sub[0] ? " " : "", FE.sub);
+  snprintf(b, sizeof b, "Kopf %d: %s%s%s gespeichert", FE.slot + 1, FE.type, FE.sub[0] ? " " : "", FE.sub);
   toast(b);
   fe_close(e);
 }
@@ -3747,11 +3812,11 @@ static void chip_group(lv_obj_t *cont, const char *const *items, const char *sel
   lv_obj_clean(cont);
   for (int i = 0; items[i]; i++) {
     lv_obj_t *b = button(cont, items[i][0] ? items[i] : empty_label, !strcmp(items[i], sel) ? B_GO : B_NORMAL, cb, (void *)items[i]);
-    lv_obj_set_size(b, LV_SIZE_CONTENT, 30);
-    lv_obj_set_style_pad_hor(b, 10, 0);
+    lv_obj_set_size(b, LV_SIZE_CONTENT, 36);
+    lv_obj_set_style_pad_hor(b, 12, 0);
     lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_text_font(b, &kz_text_12b, 0);
+    lv_obj_set_style_text_font(b, &kz_13b, 0);
   }
 }
 
@@ -3769,12 +3834,12 @@ static void fe_rebuild(void) {
     lv_obj_t *sw = lv_obj_create(FE.colors);
     lv_obj_remove_style_all(sw);
     lv_obj_remove_flag(sw, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_size(sw, 40, 28);
+    lv_obj_set_size(sw, 52, 36);
     lv_obj_set_style_radius(sw, 8, 0);
     lv_obj_set_style_bg_color(sw, C(fe_colors[i]), 0);
     lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, 0);
     bool on = (FE.color & 0xFFFFFF) == fe_colors[i];
-    lv_obj_set_style_border_color(sw, C(on ? C_LAUCH : C_LINIE), 0);
+    lv_obj_set_style_border_color(sw, C(on ? C_AKZENT : C_LINIE), 0);
     lv_obj_set_style_border_width(sw, on ? 3 : 1, 0);
     lv_obj_add_event_cb(sw, fe_color_cb, LV_EVENT_CLICKED, (void *)(uintptr_t)fe_colors[i]);
   }
@@ -3804,40 +3869,27 @@ static void filament_editor(int slot, const slot_t *sl) {
   FE.root = box(lv_layer_top());
   lv_obj_add_flag(FE.root, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_size(FE.root, lv_pct(100), lv_pct(100));
-  lv_obj_set_style_bg_color(FE.root, C(C_WERKBANK), 0);
+  lv_obj_set_style_bg_color(FE.root, C(C_GRUND), 0);
   lv_obj_set_style_bg_opa(FE.root, LV_OPA_COVER, 0);
-  stripe(FE.root);
-  lv_obj_t *head = box(FE.root);
-  lv_obj_set_pos(head, 0, 8);
-  lv_obj_set_size(head, lv_pct(100), 36);
-  lv_obj_set_style_pad_hor(head, 10, 0);
-  lv_obj_set_style_border_color(head, C(C_LINIE), 0);
-  lv_obj_set_style_border_width(head, 1, 0);
-  lv_obj_set_style_border_side(head, LV_BORDER_SIDE_BOTTOM, 0);
   char t[48];
-  snprintf(t, sizeof t, "T%d · Filament einstellen", slot);
-  FE.title = label(head, t, &kz_disp_16, C_TINTE);
-  lv_obj_align(FE.title, LV_ALIGN_LEFT_MID, 0, 0);
+  snprintf(t, sizeof t, "Kopf %d: Filament einstellen", slot + 1);
+  FE.title = kopf(FE.root, t, NULL);
 
   FE.body = col(FE.root, 4);
   lv_obj_set_pos(FE.body, 0, 44);
-  lv_obj_set_size(FE.body, lv_pct(100), 320 - 44 - 54);
+  lv_obj_set_size(FE.body, lv_pct(100), 320 - 44 - 58);
   lv_obj_set_style_pad_hor(FE.body, 10, 0);
   lv_obj_set_style_pad_ver(FE.body, 6, 0);
   lv_obj_add_flag(FE.body, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_scroll_dir(FE.body, LV_DIR_VER);
-  FE.types = fe_section("// material");
-  FE.vendors = fe_section("// hersteller");
-  FE.subs = fe_section("// variante");
-  FE.colors = fe_section("// farbe");
+  FE.types = fe_section("Material");
+  FE.vendors = fe_section("Hersteller");
+  FE.subs = fe_section("Variante");
+  FE.colors = fe_section("Farbe");
 
   lv_obj_t *foot = row(FE.root, 8);
-  lv_obj_set_pos(foot, 0, 320 - 52);
+  lv_obj_set_pos(foot, 0, 320 - 54);
   lv_obj_set_style_pad_hor(foot, 10, 0);
-  lv_obj_set_style_pad_top(foot, 6, 0);
-  lv_obj_set_style_border_color(foot, C(C_LINIE), 0);
-  lv_obj_set_style_border_width(foot, 1, 0);
-  lv_obj_set_style_border_side(foot, LV_BORDER_SIDE_TOP, 0);
   lv_obj_set_flex_grow(button(foot, "Abbrechen", B_NORMAL, fe_close, NULL), 1);
   lv_obj_set_flex_grow(button(foot, "Speichern", B_GO, fe_save, NULL), 1);
   fe_rebuild();
@@ -3847,17 +3899,15 @@ static void filament_editor(int slot, const slot_t *sl) {
 
 void ui_splash(void) {
   lv_obj_t *s = lv_screen_active();
-  lv_obj_set_style_bg_color(s, C(C_WERKBANK), 0);
+  lv_obj_set_style_bg_color(s, C(C_GRUND), 0);
   lv_obj_set_style_bg_opa(s, LV_OPA_COVER, 0);
   lv_obj_remove_flag(s, LV_OBJ_FLAG_SCROLLABLE);
-  stripe(s);
   lv_obj_t *img = lv_image_create(s);
   lv_image_set_src(img, &img_logo_360);
   lv_obj_align(img, LV_ALIGN_CENTER, 0, -14);
-  lv_obj_t *l = label(s, "// printdock screen " PDS_VERSION, &kz_mono_10, C_GED);
-  lv_obj_align(l, LV_ALIGN_CENTER, 0, 40);
-  lv_obj_t *v = label(s, "EIN CODEGULASCH-PROJEKT", &kz_mono_10, C_GED);
-  lv_obj_set_style_text_letter_space(v, 3, 0);
+  lv_obj_align(label(s, "PrintDock Screen startet", &kz_15b, C_TINTE), LV_ALIGN_CENTER, 0, 44);
+  lv_obj_align(label(s, "Version " PDS_VERSION, &kz_13, C_MATT), LV_ALIGN_CENTER, 0, 70);
+  lv_obj_t *v = label(s, "Ein codegulasch-Projekt", &kz_12, C_MATT);
   lv_obj_align(v, LV_ALIGN_BOTTOM_MID, 0, -14);
 }
 
@@ -3866,39 +3916,30 @@ void ui_create(void) {
   lv_obj_t *old = lv_screen_active();
   scr = lv_obj_create(NULL);
   lv_obj_remove_style_all(scr);
-  lv_obj_set_style_bg_color(scr, C(C_WERKBANK), 0);
+  lv_obj_set_style_bg_color(scr, C(C_GRUND), 0);
   lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
   lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
   int W = lv_display_get_horizontal_resolution(NULL), H = lv_display_get_vertical_resolution(NULL);
 
   // Navigation links
   lv_obj_t *rail = box(scr);
-  lv_obj_set_pos(rail, 0, 8);
-  lv_obj_set_size(rail, 56, H - 8);
-  lv_obj_set_style_bg_color(rail, C(C_FLAECHE), 0);
+  lv_obj_set_size(rail, 56, H);
+  lv_obj_set_style_bg_color(rail, C(C_DUNKEL), 0);
   lv_obj_set_style_bg_opa(rail, LV_OPA_COVER, 0);
-  lv_obj_set_style_border_color(rail, C(C_LINIE), 0);
-  lv_obj_set_style_border_width(rail, 1, 0);
-  lv_obj_set_style_border_side(rail, LV_BORDER_SIDE_RIGHT, 0);
   lv_obj_set_flex_flow(rail, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_style_pad_all(rail, 6, 0);
-  lv_obj_set_style_pad_row(rail, 4, 0);
+  lv_obj_set_style_pad_all(rail, 4, 0);
   for (int i = 0; i < PAGE_COUNT; i++) {
-    lv_obj_t *b = lv_obj_create(rail);
-    lv_obj_remove_style_all(b);
-    lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *b = box(rail);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_width(b, lv_pct(100));
     lv_obj_set_flex_grow(b, 1);
-    lv_obj_set_style_radius(b, 10, 0);
-    lv_obj_set_style_bg_color(b, C(C_LAUCH), LV_STATE_CHECKED);
-    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_STATE_CHECKED);
-    lv_obj_set_style_bg_color(b, C(C_SPUR), LV_STATE_PRESSED);
+    lv_obj_set_style_radius(b, 6, 0);
+    lv_obj_set_style_bg_color(b, C(C_AKZENT), LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_STATE_PRESSED);
-    lv_obj_set_style_text_color(b, C(C_GED), 0);
-    lv_obj_set_style_text_color(b, C(0xFFFFFF), LV_STATE_CHECKED);
-    lv_obj_t *ic = lv_label_create(b);
-    lv_obj_set_style_text_font(ic, &kz_icons_22, 0);
-    lv_label_set_text(ic, page_icons[i]);
+    lv_obj_set_style_bg_color(b, C(C_FLAECHE), LV_STATE_CHECKED);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_STATE_CHECKED);
+    lv_obj_t *ic = lv_image_create(b);
+    lv_image_set_src(ic, page_icons[i]);
     lv_obj_center(ic);
     lv_obj_add_event_cb(b, nav_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     rail_btn[i] = b;
@@ -3906,36 +3947,38 @@ void ui_create(void) {
 
   // Kopfzeile
   lv_obj_t *head = box(scr);
-  lv_obj_set_pos(head, 56, 8);
-  lv_obj_set_size(head, W - 56, 32);
-  lv_obj_set_style_border_color(head, C(C_LINIE), 0);
-  lv_obj_set_style_border_width(head, 1, 0);
-  lv_obj_set_style_border_side(head, LV_BORDER_SIDE_BOTTOM, 0);
-  lv_obj_set_style_pad_hor(head, 10, 0);
-  lv_obj_t *logo = lv_image_create(head);
-  lv_image_set_src(logo, &img_zeichen_20);
-  lv_obj_align(logo, LV_ALIGN_LEFT_MID, 0, 0);
-  title_lbl = label(head, "", &kz_disp_16, C_TINTE);
-  lv_obj_align(title_lbl, LV_ALIGN_LEFT_MID, 27, 0);
-  lv_obj_t *rr = row(head, 7);
+  lv_obj_set_pos(head, 56, 0);
+  lv_obj_set_size(head, W - 56, 36);
+  lv_obj_set_style_pad_hor(head, 12, 0);
+  lv_obj_t *tr = row(head, 7);
+  lv_obj_set_size(tr, 260, 36);
+  lv_obj_set_flex_align(tr, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  title_ic = label(tr, "", &kz_icons_14, C_MATT);
+  zustand_zeigen(title_ic, Z_KEIN);
+  title_lbl = label(tr, "", &kz_18b, C_TINTE);
+  lv_obj_set_flex_grow(title_lbl, 1);
+  lv_label_set_long_mode(title_lbl, LV_LABEL_LONG_DOT);
+  lv_obj_t *rr = row(head, 9);
   lv_obj_set_width(rr, LV_SIZE_CONTENT);
-  lv_obj_set_height(rr, 30);
+  lv_obj_set_height(rr, 36);
   lv_obj_set_flex_align(rr, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_align(rr, LV_ALIGN_RIGHT_MID, 0, 0);
   lv_obj_add_flag(rr, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_ext_click_area(rr, 6);
   lv_obj_add_event_cb(rr, status_cb, LV_EVENT_CLICKED, NULL);
-  ic_cam = label(rr, ICON_CAM, &kz_icons_14, C_GED);
-  ic_wifi = label(rr, ICON_WIFI, &kz_icons_14, C_GED);
-  ic_prn = label(rr, ICON_PRINTER, &kz_icons_14, C_GED);
-  status_lbl = label(rr, "", &kz_mono_10, C_GED);
+  ic_cam = label(rr, ICON_CAM, &kz_icons_14, C_MATT);
+  ic_wifi = label(rr, ICON_WIFI, &kz_icons_14, C_MATT);
+  ic_prn = label(rr, ICON_PRINTER, &kz_icons_14, C_MATT);
+  status_lbl = label(rr, "", &kz_13b, C_TINTE);
 
   // Inhalt
   for (int i = 0; i < PAGE_COUNT; i++) {
     lv_obj_t *p = box(scr);
-    lv_obj_set_pos(p, 56, 40);
-    lv_obj_set_size(p, W - 56, H - 40);
-    lv_obj_set_style_pad_all(p, 10, 0);
+    lv_obj_set_pos(p, 56, 36);
+    lv_obj_set_size(p, W - 56, H - 36);
+    lv_obj_set_style_pad_hor(p, 12, 0);
+    lv_obj_set_style_pad_top(p, 2, 0);
+    lv_obj_set_style_pad_bottom(p, 10, 0);
     page[i] = p;
   }
   page_start(page[PAGE_START]);
@@ -3946,7 +3989,7 @@ void ui_create(void) {
   page_settings(page[PAGE_SETTINGS]);
 
   // Hinweis unten
-  toast_lbl = label(scr, "", &kz_text_12b, 0xFFFFFF);
+  toast_lbl = label(scr, "", &kz_13b, 0xFFFFFF);
   lv_obj_set_style_bg_color(toast_lbl, C(C_TINTE), 0);
   lv_obj_set_style_bg_opa(toast_lbl, LV_OPA_90, 0);
   lv_obj_set_style_radius(toast_lbl, 10, 0);
@@ -3954,11 +3997,6 @@ void ui_create(void) {
   lv_obj_set_style_pad_ver(toast_lbl, 8, 0);
   lv_obj_align(toast_lbl, LV_ALIGN_BOTTOM_MID, 28, -58);
   show(toast_lbl, false);
-
-  // Schichtstreifen ganz oben (über allem)
-  lv_obj_t *st = box(scr);
-  lv_obj_set_size(st, W, 8);
-  stripe(st);
 
   lv_screen_load(scr);
   if (old) lv_obj_delete(old);
@@ -3971,8 +4009,12 @@ void ui_show(page_t p) {
     show(page[i], i == (int)p);
     if (i == (int)p) lv_obj_add_state(rail_btn[i], LV_STATE_CHECKED);
     else lv_obj_remove_state(rail_btn[i], LV_STATE_CHECKED);
+    lv_obj_t *ic = lv_obj_get_child(rail_btn[i], 0);
+    lv_obj_set_style_image_recolor(ic, C(i == (int)p ? C_DUNKEL : 0xFFFFFF), 0);
+    lv_obj_set_style_image_recolor_opa(ic, LV_OPA_COVER, 0);
   }
   lv_label_set_text(title_lbl, page_titles[p]);
+  zustand_zeigen(title_ic, Z_KEIN);
   if (p == PAGE_JOBS && !J.loading[J.tab_sel] && ((J.tab_sel == 0 && !SF) || (J.tab_sel == 1 && !SH))) jobs_load(J.tab_sel);
   if (p == PAGE_JOBS && J.tab_sel < 2 && (J.tab_sel == 0 ? SF : (void *)SH)) jobs_load(J.tab_sel); // im Hintergrund auffrischen
   if (p == PAGE_SETTINGS) data_want_info();
@@ -4085,11 +4127,31 @@ static void fw_apply(void) {
 }
 
 // ---- Bild: Spule → Einzug → Kopf, Punkte zeigen die Laufrichtung
+static const pkt_t fw_weg[] = { { 60, 16 }, { 76, 13.5f }, { 92, 13 }, { 106, 16 }, { 118, 22 }, { 127, 31 }, { 133, 42 }, { 136, 54 }, { 136, 124 } };
+#define FW_WEG ((int)(sizeof fw_weg / sizeof *fw_weg))
 static void fw_dot_anim(void *o, int32_t v) { // v 0..1000 entlang des Wegs
-  int x, y;
-  if (v < 350) x = 66 + (104 - 66) * v / 350, y = 44;
-  else x = 124, y = 58 + (120 - 58) * (v - 350) / 650;
-  lv_obj_set_pos(o, x - 4, y - 4);
+  float l[FW_WEG], g = 0;
+  for (int i = 1; i < FW_WEG; i++) g += l[i] = hypotf(fw_weg[i].x - fw_weg[i - 1].x, fw_weg[i].y - fw_weg[i - 1].y);
+  float r = g * v / 1000;
+  int i = 1;
+  while (i < FW_WEG - 1 && r > l[i]) r -= l[i++];
+  float t = r / l[i];
+  lv_obj_set_pos(o, (int)(fw_weg[i - 1].x + (fw_weg[i].x - fw_weg[i - 1].x) * t) - 4, (int)(fw_weg[i - 1].y + (fw_weg[i].y - fw_weg[i - 1].y) * t) - 4);
+}
+#define C_HEISS 0xC8452E
+#define C_TEIL 0x8C948D // graue Druckerteile
+// Druckkopf; x, y: hintere obere Ecke, k: Kantenlänge
+static void zeichne_kopf(bild_t *b, float x, float y, float k, bool hot) {
+  float u = y + k + k * 1.15f; // vordere untere Ecke
+  pkt_t d[4] = { { x - k * .34f, u - k * .22f }, { x + k * .34f, u - k * .22f }, { x + k * .1f, u + k * .34f }, { x - k * .1f, u + k * .34f } };
+  bild_flaeche(b, d, 4, hot ? C_HEISS : 0x59615B);
+  bild_quader(b, x, y, k, k, k * 1.15f, C_TEIL);
+  if (!hot) return;
+  for (int i = -1; i <= 1; i++) { // Wärme neben und unter der Düse
+    float wx = x + i * k * .55f, wy = u + k * (i ? .16f : .5f);
+    pkt_t w[4] = { { wx, wy }, { wx - k * .09f, wy + k * .12f }, { wx + k * .09f, wy + k * .24f }, { wx, wy + k * .36f } };
+    bild_linie(b, w, 4, k * .1f, C_HEISS);
+  }
 }
 static lv_obj_t *fw_shape(lv_obj_t *p, int x, int y, int w, int h, int rad, uint32_t c, uint32_t border) {
   lv_obj_t *o = box(p);
@@ -4106,49 +4168,42 @@ static lv_obj_t *fw_shape(lv_obj_t *p, int x, int y, int w, int h, int rad, uint
 }
 static void fw_scene(lv_obj_t *parent, uint32_t color, bool spool, bool hot, int dir) {
   lv_obj_t *s = card(parent);
-  lv_obj_set_size(s, 164, 202);
+  lv_obj_set_size(s, 172, 204);
   FW.dir = dir;
   bool by_hand = FW.soft;
-  uint32_t line = 0x8A7D72;
-  if (spool) {
-    fw_shape(s, 8, 12, 64, 64, LV_RADIUS_CIRCLE, color, 0x5A4E46);
-    fw_shape(s, 28, 32, 24, 24, LV_RADIUS_CIRCLE, C_FLAECHE, 0x5A4E46);
-  } else {
-    lv_obj_t *e = fw_shape(s, 8, 12, 64, 64, LV_RADIUS_CIRCLE, C_WERKBANK, C_LINIE);
-    lv_obj_set_style_border_width(e, 3, 0);
-  }
-  char t[24];
-  snprintf(t, sizeof t, "%d", FW.tool + 1);
-  lv_obj_t *n = label(s, t, &kz_text_14b, C_TINTE);
-  lv_obj_set_width(n, 24);
-  lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_pos(n, 28, 35);
-  fw_shape(s, 72, 43, 34, 3, 0, line, 0);
-  fw_shape(s, 121, 58, 6, 64, 0, C_WERKBANK, 0);
-  fw_shape(s, 123, 58, 3, 64, 0, line, 0);
+  bild_t *b;
+  bild_neu(s, 172, 204, &b);
+  bild_spule(b, 10, 8, 100, color, .75f, !spool);
+  bild_linie(b, fw_weg, FW_WEG, 6, C_SPUR); // Schlauch
+  bild_linie(b, fw_weg, FW_WEG, 3, farbe_mix(color, 0, 22));
   FW.lamp = NULL;
   if (!by_hand) {
-    fw_shape(s, 102, 28, 46, 32, 6, C_SPUR, 0x5A4E46);
-    FW.lamp = fw_shape(s, 134, 34, 9, 9, LV_RADIUS_CIRCLE, C_LINIE, 0x5A4E46);
-    lv_obj_set_style_border_width(FW.lamp, 1, 0);
-    lv_obj_set_pos(label(s, "Einzug", &kz_mono_10, C_GED), 104, 12);
-  } else {
-    lv_obj_set_pos(label(s, "Schlauch", &kz_mono_10, C_GED), 98, 26);
-    fw_shape(s, 105, 43, 21, 3, 0, line, 0);
-    fw_shape(s, 123, 43, 3, 18, 0, line, 0);
+    bild_quader(b, 136, 42, 22, 22, 24, C_TEIL);
+    bild_ellipse(b, 136, 53, 5, 3, C_TINTE);
+    bild_linie(b, (pkt_t[]){ { 136, 42 }, { 136, 53 } }, 2, 3, farbe_mix(color, 0, 22));
+    FW.lamp = fw_shape(s, 142, 68, 9, 9, LV_RADIUS_CIRCLE, C_LINIE, 0);
   }
-  fw_shape(s, 98, 120, 52, 42, 7, C_FLAECHE, hot ? 0xC8452E : 0x5A4E46);
-  fw_shape(s, 117, 160, 14, 10, 2, hot ? 0xC8452E : 0x8A7D72, 0);
+  zeichne_kopf(b, 136, 120, 24, hot);
+  if (FW.step == FS_PULL) { // Spule zurückdrehen: Pfeil gegen den Uhrzeigersinn um die Vorderseite
+    pkt_t w[14];
+    for (int i = 0; i < 14; i++) {
+      float a = (185 - i * 7.5f) / 57.29578f;
+      w[i] = (pkt_t){ 48.4f + 50 * .866f * cosf(a), 71 + 50 * sinf(a) + 25 * cosf(a) };
+    }
+    bild_pfeil(b, w, 14, 6, C_AKZENT);
+  }
+  char t[24];
+  snprintf(t, sizeof t, "Spule %d", FW.tool + 1);
+  lv_obj_set_pos(label(s, t, &kz_13b, C_TINTE), 10, 138);
+  lv_obj_set_pos(label(s, FW.tool < 2 ? "linke Seite" : "rechte Seite", &kz_12, C_MATT), 10, 154);
+  lv_obj_t *l = label(s, by_hand ? "Schlauch" : "Einzug", &kz_12, C_MATT);
+  lv_obj_align(l, LV_ALIGN_TOP_RIGHT, -56, 114);
   snprintf(t, sizeof t, "Kopf %d", FW.tool + 1);
-  lv_obj_t *kl = label(s, t, &kz_text_12b, C_TINTE);
-  lv_obj_set_width(kl, 52);
-  lv_obj_set_style_text_align(kl, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_pos(kl, 98, 133);
-  lv_obj_set_pos(label(s, FW.tool < 2 ? "linke Seite" : "rechte Seite", &kz_mono_10, C_GED), 8, 84);
-  if (hot) lv_obj_set_pos(label(s, "heiß!", &kz_text_12b, 0xC8452E), 100, 174);
+  lv_obj_align(label(s, t, &kz_13b, C_TINTE), LV_ALIGN_TOP_RIGHT, -62, 176);
+  if (hot) lv_obj_align(label(s, "heiß!", &kz_13b, C_HEISS), LV_ALIGN_TOP_RIGHT, -122, 176);
   if (dir)
     for (int i = 0; i < 3; i++) {
-      lv_obj_t *d = fw_shape(s, 0, 0, 9, 9, LV_RADIUS_CIRCLE, C_LAUCH, C_FLAECHE);
+      lv_obj_t *d = fw_shape(s, 0, 0, 9, 9, LV_RADIUS_CIRCLE, C_AKZENT, C_FLAECHE);
       lv_obj_set_style_border_width(d, 1, 0);
       lv_anim_t a;
       lv_anim_init(&a);
@@ -4174,10 +4229,10 @@ static lv_obj_t *fw_page(const char *head, const char *text, const char *hint, u
   fw_scene(r, color, spool, hot, dir);
   lv_obj_t *c = col(r, 8);
   lv_obj_set_flex_grow(c, 1);
-  fw_wrap(c, head, &kz_disp_16, C_TINTE);
-  fw_wrap(c, text, &kz_text_14b, C_TINTE);
-  if (hint) fw_wrap(c, hint, &kz_text_12, C_GED);
-  FW.stat = fw_wrap(c, "", &kz_text_12b, C_LAUCH);
+  fw_wrap(c, head, &kz_18b, C_TINTE);
+  fw_wrap(c, text, &kz_15b, C_TINTE);
+  if (hint) fw_wrap(c, hint, &kz_13, C_MATT);
+  FW.stat = fw_wrap(c, "", &kz_13b, C_AKZENT);
   return c;
 }
 static lv_obj_t *fw_btn(const char *t, btn_kind_t k, lv_event_cb_t cb) {
@@ -4382,14 +4437,14 @@ static void fw_go(int step) {
   char t[320], h[64];
   int st = fw_stage(step);
   if (FW.resume) snprintf(h, sizeof h, "Kopf %d: neue Spule", FW.tool + 1);
-  else if (st) snprintf(h, sizeof h, "Spule wechseln · Schritt %d von 4", st);
+  else if (st) snprintf(h, sizeof h, "Spule wechseln, Schritt %d von 4", st);
   else snprintf(h, sizeof h, "Spule wechseln");
   lv_label_set_text(OV.title, h);
   uint32_t oc = FW.old.set ? FW.old.color : C_SPUR, nc = FW.neu.set ? FW.neu.color : C_SPUR;
   switch (step) {
     case FS_PICK: {
-      fw_wrap(OV.body, "Welche Spule möchtest du wechseln?", &kz_disp_16, C_TINTE);
-      fw_wrap(OV.body, "1 und 2 sitzen links am Drucker, 3 und 4 rechts.", &kz_text_12, C_GED);
+      fw_wrap(OV.body, "Welche Spule möchtest du wechseln?", &kz_18b, C_TINTE);
+      fw_wrap(OV.body, "1 und 2 sitzen links am Drucker, 3 und 4 rechts.", &kz_13, C_MATT);
       lv_obj_t *r = row(OV.body, 8);
       state_t s;
       state_lock();
@@ -4400,25 +4455,21 @@ static void fw_go(int step) {
         bool full = sl->loaded && sl->exist;
         lv_obj_t *k = card(r);
         lv_obj_set_flex_grow(k, 1);
-        lv_obj_set_height(k, 138);
+        lv_obj_set_width(k, 0);
+        lv_obj_set_height(k, 146);
         lv_obj_set_flex_flow(k, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(k, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_row(k, 6, 0);
+        lv_obj_set_style_pad_row(k, 2, 0);
         lv_obj_add_flag(k, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_style(k, &st_btn_pr, LV_STATE_PRESSED);
         lv_obj_add_event_cb(k, fw_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-        lv_obj_t *sp = box(k);
-        lv_obj_set_size(sp, 66, 66);
-        lv_obj_set_style_radius(sp, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_color(sp, C(full ? sl->color : C_WERKBANK), 0);
-        lv_obj_set_style_bg_opa(sp, LV_OPA_COVER, 0);
-        lv_obj_set_style_border_color(sp, C(full ? 0x5A4E46 : C_LINIE), 0);
-        lv_obj_set_style_border_width(sp, 2, 0);
-        lv_obj_t *in = fw_shape(sp, 0, 0, 28, 28, LV_RADIUS_CIRCLE, C_FLAECHE, full ? 0x5A4E46 : C_LINIE);
-        lv_obj_center(in);
-        snprintf(t, sizeof t, "%d", i + 1);
-        lv_obj_center(label(in, t, &kz_text_14b, C_TINTE));
-        lv_obj_t *l = label(k, full ? sl->material : "leer", &kz_text_12b, full ? C_TINTE : C_GED);
+        bild_t *b;
+        bild_neu(k, 76, 87, &b);
+        int g = spool_rest(&s, i);
+        bild_spule(b, 0, 0, 76, full ? sl->color : C_SPUR, g < 0 ? .7f : g / 1000.f, !full);
+        snprintf(t, sizeof t, "Spule %d", i + 1);
+        label(k, t, &kz_15b, C_TINTE);
+        lv_obj_t *l = label(k, full ? sl->material : "leer", &kz_13, C_MATT);
         lv_obj_set_width(l, lv_pct(100));
         lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
@@ -4452,24 +4503,24 @@ static void fw_go(int step) {
       break;
     case FS_WHAT: {
       snprintf(t, sizeof t, "Häng die neue Spule auf Halter %d. Was ist drauf?", FW.tool + 1);
-      fw_wrap(OV.body, t, &kz_disp_16, C_TINTE);
+      fw_wrap(OV.body, t, &kz_18b, C_TINTE);
       lv_obj_t *it;
       if (FW.old.set) {
         snprintf(t, sizeof t, "wieder %s", FW.old.name);
-        it = list_item(OV.body, NULL, ICON_SPOOL, "Das Gleiche wie vorher", t, "", C_GED, fw_same_cb, NULL);
+        it = list_item(OV.body, NULL, ICON_SPOOL, "Das Gleiche wie vorher", t, "", C_MATT, fw_same_cb, NULL);
         lv_obj_set_style_bg_color(lv_obj_get_child(it, 0), C(FW.old.color), 0);
         lv_obj_clean(lv_obj_get_child(it, 0));
       }
-      list_item(OV.body, NULL, ICON_OK, "Original-Spule von Snapmaker", "erkennt der Drucker selbst", "", C_GED, fw_tag_cb, NULL);
-      list_item(OV.body, NULL, ICON_EDIT, "Etwas anderes", "Material und Farbe selbst antippen", "", C_GED, fw_other_cb, NULL);
+      list_item(OV.body, NULL, ICON_OK, "Original-Spule von Snapmaker", "erkennt der Drucker selbst", "", C_MATT, fw_tag_cb, NULL);
+      list_item(OV.body, NULL, ICON_EDIT, "Etwas anderes", "Material und Farbe selbst antippen", "", C_MATT, fw_other_cb, NULL);
       if (SP && SP->online && SP->nspools) {
-        overline(OV.body, "// spulen aus printdock");
+        overline(OV.body, "Spulen aus PrintDock");
         for (int i = 0; i < SP->nspools; i++) {
           const pd_spool_t *p = &SP->spools[i];
           char a[96], c[120];
           snprintf(a, sizeof a, "%s%s%s", p->material, p->color_name[0] ? " " : "", p->color_name);
           snprintf(c, sizeof c, "%s%s%d g übrig", p->brand, p->brand[0] ? " · " : "", p->remaining);
-          it = list_item(OV.body, NULL, ICON_SPOOL, a, c, p->nr, C_GED, fw_pd_cb, (void *)(intptr_t)i);
+          it = list_item(OV.body, NULL, ICON_SPOOL, a, c, p->nr, C_MATT, fw_pd_cb, (void *)(intptr_t)i);
           lv_obj_set_style_bg_color(lv_obj_get_child(it, 0), C(p->color), 0);
           lv_obj_clean(lv_obj_get_child(it, 0));
         }
@@ -4478,7 +4529,7 @@ static void fw_go(int step) {
       break;
     }
     case FS_MAT: {
-      fw_wrap(OV.body, "Welches Material steht auf der Spule?", &kz_disp_16, C_TINTE);
+      fw_wrap(OV.body, "Welches Material steht auf der Spule?", &kz_18b, C_TINTE);
       lv_obj_t *g = row(OV.body, 8);
       lv_obj_set_flex_flow(g, LV_FLEX_FLOW_ROW_WRAP);
       lv_obj_set_style_pad_row(g, 8, 0);
@@ -4490,7 +4541,7 @@ static void fw_go(int step) {
       break;
     }
     case FS_COLOR: {
-      fw_wrap(OV.body, "Welche Farbe kommt am ehesten hin?", &kz_disp_16, C_TINTE);
+      fw_wrap(OV.body, "Welche Farbe kommt am ehesten hin?", &kz_18b, C_TINTE);
       lv_obj_t *g = row(OV.body, 8);
       lv_obj_set_flex_flow(g, LV_FLEX_FLOW_ROW_WRAP);
       lv_obj_set_style_pad_row(g, 8, 0);
@@ -4586,7 +4637,7 @@ static void fw_tick(lv_timer_t *tm) {
   uint32_t seq = g_state.done_seq;
   bool mine = seq != FW.seq && g_state.done_tag == TAG_FW, ok = g_state.done_ok;
   state_unlock();
-  if (FW.lamp) lv_obj_set_style_bg_color(FW.lamp, C(strstr(f.state, "fail") ? 0xE53935 : f.detected ? 0xFFFFFF : C_LINIE), 0);
+  if (FW.lamp) lv_obj_set_style_bg_color(FW.lamp, C(strstr(f.state, "fail") ? C_FEHL : f.detected ? 0x8CE0A0 : C_LINIE), 0);
   if (FW.stat && (FW.step == FS_UNLOAD || FW.step == FS_LOAD)) {
     char t[64] = "";
     if (strstr(f.state, "homing") || strstr(f.state, "picking") || strstr(f.state, "prepare")) snprintf(t, sizeof t, "Der Kopf wird geholt …");
@@ -4849,7 +4900,7 @@ static void pause_check(const state_t *st) {
     int k = st->pexc_code;
     snprintf(pause_reason, sizeof pause_reason, "%s", k > 0 && k < 6 && why[k] ? why[k] : "Die KI-Überwachung hat den Druck angehalten. Druck prüfen, dann fortsetzen.");
   } else if (t >= 0 && t < PDS_TOOLS && st->runout[t])
-    snprintf(pause_reason, sizeof pause_reason, "Am Kopf T%d kommt kein Filament mehr an – leer oder gerissen. Filament prüfen, neu einlegen und dann fortsetzen.", t);
+    snprintf(pause_reason, sizeof pause_reason, "Am Kopf %d kommt kein Filament mehr an – leer oder gerissen. Filament prüfen, neu einlegen und dann fortsetzen.", t + 1);
   else if (got && strstr(con, "tangled"))
     snprintf(pause_reason, sizeof pause_reason, "Das Filament hat sich verheddert oder hängt fest. Spule und Zuführung prüfen, dann fortsetzen.");
   else if (got && (strstr(con, "runout") || strstr(con, "Runout")))
@@ -4858,7 +4909,7 @@ static void pause_check(const state_t *st) {
     int found = -1;
     for (int i = 0; i < PDS_TOOLS; i++)
       if (st->runout[i]) found = i;
-    if (found >= 0) snprintf(pause_reason, sizeof pause_reason, "Am Kopf T%d kommt kein Filament mehr an – leer oder gerissen. Filament prüfen, dann fortsetzen.", found);
+    if (found >= 0) snprintf(pause_reason, sizeof pause_reason, "Am Kopf %d kommt kein Filament mehr an – leer oder gerissen. Filament prüfen, dann fortsetzen.", found + 1);
     else if (got && con[0]) snprintf(pause_reason, sizeof pause_reason, "Meldung vom Drucker: %s", con[0] == '!' && con[1] == '!' ? con + 3 : con);
     else if (st->message[0]) snprintf(pause_reason, sizeof pause_reason, "Meldung vom Drucker: %s", st->message);
     else snprintf(pause_reason, sizeof pause_reason, "Der Drucker hat ohne Angabe pausiert (z. B. durch ein Makro im G-Code). Kopf und Filament prüfen, dann fortsetzen.");
@@ -4938,10 +4989,10 @@ static void fin_fill(void) {
   }
 }
 static void fin_body(lv_obj_t *b, const thumb_t *th, const char *d, const char *fil) {
-  detail_head(b, th, ICON_OK, FIN.name, "Fertig gedruckt", C_LAUCH);
+  detail_head(b, th, ICON_OK, FIN.name, "Fertig gedruckt", C_GUT);
   kv(b, "Druckzeit", d);
   FIN.fil = kv(b, "Filament", fil);
-  FIN.next = label(b, "", &kz_text_12, C_GED);
+  FIN.next = label(b, "", &kz_13, C_MATT);
   lv_obj_set_width(FIN.next, lv_pct(100));
   lv_label_set_long_mode(FIN.next, LV_LABEL_LONG_WRAP);
 }
@@ -5015,10 +5066,30 @@ static void print_end_check(const state_t *st) {
 static int rest;
 // ---------------------------------------------------------------- Läuft gerade: alles, was der U1 außerhalb eines Drucks tut
 static struct {
-  lv_obj_t *root, *title, *step, *detail, *bar, *time, *stage[4];
+  lv_obj_t *root, *title, *step, *gross, *klein, *bar, *time, *stage[4], *bild;
+  bild_t *b;
+  int b_was; // was das Bild gerade zeigt
   uint32_t since, warm_since;
   bool hidden;
 } AC;
+// Druckbett von schräg oben: heiz = warm mit Dampf, punkte = schon gemessene Punkte im Raster
+static void ac_bett(bild_t *b, bool heiz, int punkte, int gesamt) {
+  int n = gesamt > 0 ? (int)ceilf(sqrtf(gesamt)) : 6;
+  const float s = 104, x = 103, y = 34, c = .8660254f;
+  bild_quader(b, x, y, s, s, 11, 0x7C847D);
+  uint32_t f = heiz ? 0xE8792B : 0xB9BFB9;
+  bild_flaeche(b, (pkt_t[]){ { x, y + 7 }, { x + (s - 7) * c, y + s / 2 + 3.5f }, { x, y + s - 7 }, { x - (s - 7) * c, y + s / 2 + 3.5f } }, 4, f);
+  bild_flaeche(b, (pkt_t[]){ { x, y + 18 }, { x + (s - 18) * c, y + s / 2 }, { x, y + s - 18 }, { x - (s - 18) * c, y + s / 2 } }, 4, farbe_mix(f, 0xFFFFFF, 30));
+  for (int j = 0, k = 0; j < n; j++)
+    for (int i = 0; i < n; i++, k++) {
+      float u = 20 + (s - 40) * i / (n - 1.f), v = 20 + (s - 40) * j / (n - 1.f);
+      bild_ellipse(b, x + (u - v) * c, y + (u + v) / 2, 3.6f, 2.1f, k < punkte ? C_AKZENT : 0xFFFFFF);
+    }
+  for (int i = 0; heiz && i < 3; i++) {
+    float wx = x - 34 + i * 34, wy = y + (i == 1 ? 0 : 16);
+    bild_linie(b, (pkt_t[]){ { wx, wy }, { wx - 3, wy - 6 }, { wx + 3, wy - 13 }, { wx, wy - 20 } }, 4, 3.6f, C_HEISS);
+  }
+}
 
 // Was der U1 gerade tut, in einem Satz; NULL, wenn er nichts meldet
 static const char *action_text(const char *ac) {
@@ -5029,9 +5100,9 @@ static const char *action_text(const char *ac) {
     { "OFFSET_PROBE", "Düse wird vermessen" }, { "FLOW_CALIBRATING", "Fluss wird gemessen" }, { "SHAPER_CALIBRATING", "Schwingungen werden gemessen" },
     { "AUTO_LOADING", "Filament wird geladen" }, { "PRINT_AUTO_FEEDING", "Filament wird geladen" }, { "AUTO_UNLOADING", "Filament wird entladen" },
     { "PRINT_AUTO_UNLOADING", "Filament wird entladen" }, { "MANUAL_LOADING", "Filament wird von Hand geladen" }, { "PRINT_PREEXTRUDING", "Düse wird gefüllt" },
-    { "PRINT_REPLENISHING", "Wechsel auf die nächste Spule" }, { "PRINT_SWITCH_CHECKING", "Werkzeugwechsel wird geprüft" },
+    { "PRINT_REPLENISHING", "Wechsel auf die nächste Spule" }, { "PRINT_SWITCH_CHECKING", "Kopfwechsel wird geprüft" },
     { "PRINT_RESUMING", "Druck wird fortgesetzt" }, { "PRINT_PL_RESTORE", "Druck wird wiederhergestellt" }, { "RESET_TO_INITIAL", "Ausgangslage wird angefahren" },
-    { "PROBE_REFERENCE_POINTS", "Ecken werden angetastet" }, { "PICK_VERIFY", "Werkzeug aufnehmen wird geprüft" }, { "PARK_VERIFY", "Werkzeug ablegen wird geprüft" },
+    { "PROBE_REFERENCE_POINTS", "Ecken werden angetastet" }, { "PICK_VERIFY", "Kopf aufnehmen wird geprüft" }, { "PARK_VERIFY", "Kopf ablegen wird geprüft" },
     { "PARK_POINT_CALIBRATING", "Ablageplätze werden eingemessen" }, { "HOMING_ORIGIN_CALIBRATING", "Nullpunkt wird eingemessen" }, { "STEPPER_CALIBRATING", "Motoren werden eingemessen" },
   };
   for (size_t i = 0; i < sizeof t / sizeof *t; i++)
@@ -5083,45 +5154,49 @@ static void activity_update(const state_t *st) {
     AC.root = box(lv_layer_top());
     lv_obj_add_flag(AC.root, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_size(AC.root, lv_pct(100), lv_pct(100));
-    lv_obj_set_style_bg_color(AC.root, C(C_WERKBANK), 0);
+    lv_obj_set_style_bg_color(AC.root, C(C_GRUND), 0);
     lv_obj_set_style_bg_opa(AC.root, LV_OPA_COVER, 0);
-    stripe(AC.root);
-    AC.title = label(AC.root, "", &kz_disp_16, C_TINTE);
-    lv_obj_set_pos(AC.title, 16, 18);
+      AC.title = kopf(AC.root, "", NULL);
+    lv_obj_set_width(AC.title, 300);
+    AC.time = label(lv_obj_get_parent(AC.title), "", &kz_13, g_akz.matt);
+    lv_obj_align(AC.time, LV_ALIGN_RIGHT_MID, -14, 0);
+    lv_obj_t *k = card(AC.root);
+    lv_obj_set_pos(k, 14, 56);
+    lv_obj_set_size(k, 206, 162);
+    AC.bild = bild_neu(k, 206, 162, &AC.b);
+    AC.b_was = -1;
+    lv_obj_t *c = col(AC.root, 6);
+    lv_obj_set_pos(c, 236, 56);
+    lv_obj_set_size(c, 230, 162);
+    lv_obj_set_flex_align(c, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    AC.step = label(c, "", &kz_18b, C_TINTE);
+    lv_obj_set_width(AC.step, lv_pct(100));
+    lv_label_set_long_mode(AC.step, LV_LABEL_LONG_WRAP);
+    lv_obj_t *r = row(c, 6);
+    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    AC.gross = label(r, "", &kz_48b, C_TINTE);
+    AC.klein = label(r, "", &kz_15b, C_TINTE);
+    lv_obj_set_style_pad_bottom(AC.klein, 8, 0);
+    AC.bar = bar(c, 12);
+    lv_obj_set_width(AC.bar, lv_pct(100));
+    label(c, "Bitte nicht hineingreifen.", &kz_13, C_TINTE);
     static const char *const names[4] = { "Platte prüfen", "Aufheizen", "Durchwärmen", "Messen" };
     for (int i = 0; i < 4; i++) {
-      AC.stage[i] = label(AC.root, names[i], &kz_text_12, C_GED);
-      lv_obj_set_pos(AC.stage[i], 16 + i * 115, 56);
+      AC.stage[i] = label(AC.root, names[i], &kz_13, C_MATT);
+      lv_obj_set_pos(AC.stage[i], 14 + i * 115, 228);
       lv_obj_set_width(AC.stage[i], 107);
-      lv_obj_set_style_border_width(AC.stage[i], 3, 0);
+      lv_obj_set_style_border_width(AC.stage[i], 6, 0);
       lv_obj_set_style_border_side(AC.stage[i], LV_BORDER_SIDE_TOP, 0);
       lv_obj_set_style_pad_top(AC.stage[i], 4, 0);
     }
-    AC.step = label(AC.root, "", &kz_disp_16, C_TINTE);
-    lv_obj_set_pos(AC.step, 16, 108);
-    lv_obj_set_width(AC.step, 448);
-    lv_label_set_long_mode(AC.step, LV_LABEL_LONG_WRAP);
-    AC.detail = label(AC.root, "", &kz_text_12, C_GED);
-    lv_obj_set_pos(AC.detail, 16, 160);
-    AC.bar = lv_bar_create(AC.root);
-    lv_obj_set_pos(AC.bar, 16, 184);
-    lv_obj_set_size(AC.bar, 448, 12);
-    lv_obj_set_style_bg_color(AC.bar, C(C_LINIE), 0);
-    lv_obj_set_style_bg_opa(AC.bar, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(AC.bar, C(0x2E7D43), LV_PART_INDICATOR);
-    lv_bar_set_range(AC.bar, 0, 1000);
-    AC.time = label(AC.root, "", &kz_text_12, C_GED);
-    lv_obj_set_pos(AC.time, 16, 222);
-    lv_obj_t *h = label(AC.root, "Der Drucker arbeitet. Bitte nicht hineingreifen.", &kz_text_12, C_TINTE);
-    lv_obj_set_pos(h, 16, 244);
     lv_obj_t *b = button(AC.root, "Ausblenden", B_NORMAL, activity_hide_cb, NULL);
-    lv_obj_set_size(b, 140, 36);
-    lv_obj_set_pos(b, 324, 272);
+    lv_obj_set_size(b, 230, 44);
+    lv_obj_set_pos(b, 236, 266);
   }
   lv_label_set_text(AC.title, title);
 
   const char *what = action_text(st->action_code);
-  char d[80] = "";
+  char gr[16] = "", kl[40] = "";
   int value = -1, stage = -1;
   bool bed_heating = st->bed.target > 0 && st->bed.temp < st->bed.target - 1.5f;
   int hot = -1;
@@ -5130,15 +5205,18 @@ static void activity_update(const state_t *st) {
   bool probing = !strcmp(st->action_code, "BED_LEVELING") && st->mesh_total > 0 && st->mesh_point > 0;
   if (bed_heating) {
     what = "Bett heizt auf";
-    snprintf(d, sizeof d, "%.0f von %.0f °C", st->bed.temp, st->bed.target);
+    snprintf(gr, sizeof gr, "%.0f°", st->bed.temp);
+    snprintf(kl, sizeof kl, "von %.0f°", st->bed.target);
     value = (int)(1000 * st->bed.temp / st->bed.target);
     stage = 1;
   } else if (hot >= 0) {
     what = "Düse heizt auf";
-    snprintf(d, sizeof d, "Kopf %d: %.0f von %.0f °C", hot + 1, st->ext[hot].temp, st->ext[hot].target);
+    snprintf(gr, sizeof gr, "%.0f°", st->ext[hot].temp);
+    snprintf(kl, sizeof kl, "von %.0f°, Kopf %d", st->ext[hot].target, hot + 1);
     value = (int)(1000 * st->ext[hot].temp / st->ext[hot].target);
   } else if (probing) {
-    snprintf(d, sizeof d, "Messpunkt %d von %d", st->mesh_point, st->mesh_total);
+    snprintf(gr, sizeof gr, "%d", st->mesh_point);
+    snprintf(kl, sizeof kl, "von %d Punkten", st->mesh_total);
     value = 1000 * st->mesh_point / st->mesh_total;
     stage = 3;
   } else if (mesh && !strcmp(st->action_code, "DETECT_PLATE")) stage = 0;
@@ -5148,24 +5226,37 @@ static void activity_update(const state_t *st) {
     int left = 120 - (int)(lv_tick_elaps(AC.warm_since) / 1000);
     if (left > 0) {
       what = "Bett wärmt durch, damit es richtig gemessen wird";
-      snprintf(d, sizeof d, "noch etwa %d:%02d", left / 60, left % 60);
+      snprintf(gr, sizeof gr, "%d:%02d", left / 60, left % 60);
+      snprintf(kl, sizeof kl, "min übrig");
       value = 1000 - 1000 * left / 120;
       stage = 2;
     } else stage = 3;
   }
   lv_label_set_text(AC.step, what ? what : "Der U1 arbeitet …");
-  lv_label_set_text(AC.detail, d);
+  lv_label_set_text(AC.gross, gr);
+  lv_label_set_text(AC.klein, kl);
+  show(lv_obj_get_parent(AC.gross), gr[0] != 0);
+  bool duese = hot >= 0 && !bed_heating;
+  int was = duese ? 10000 : (bed_heating || stage == 2 ? 5000 : 0) + (probing ? st->mesh_point : 0);
+  if (was != AC.b_was) {
+    AC.b_was = was;
+    bild_leeren(AC.b);
+    if (duese) zeichne_kopf(AC.b, 103, 14, 48, true);
+    else ac_bett(AC.b, bed_heating || stage == 2, probing ? st->mesh_point : 0, st->mesh_total);
+    lv_obj_invalidate(AC.bild);
+  }
   show(AC.bar, value >= 0);
   if (value >= 0) lv_bar_set_value(AC.bar, value > 1000 ? 1000 : value, LV_ANIM_OFF);
   for (int i = 0; i < 4; i++) {
     show(AC.stage[i], mesh);
-    lv_obj_set_style_text_color(AC.stage[i], C(i == stage ? C_TINTE : C_GED), 0);
-    lv_obj_set_style_border_color(AC.stage[i], C(i == stage ? 0x2E7D43 : C_LINIE), 0);
+    lv_obj_set_style_text_color(AC.stage[i], C(i == stage ? C_TINTE : C_MATT), 0);
+    lv_obj_set_style_border_color(AC.stage[i], C(i <= stage ? C_AKZENT : C_SPUR), 0);
   }
   int s = (int)(lv_tick_elaps(AC.since) / 1000);
   char tm[40];
   snprintf(tm, sizeof tm, "läuft seit %d:%02d", s / 60, s % 60);
   lv_label_set_text(AC.time, tm);
+  lv_obj_align(AC.time, LV_ALIGN_RIGHT_MID, -14, 0);
 }
 
 void ui_update(bool force) {
@@ -5184,7 +5275,7 @@ void ui_update(bool force) {
 
   char clk[8], buf[64];
   strftime(clk, sizeof clk, "%H:%M", localtime(&now));
-  snprintf(buf, sizeof buf, "U1 · %s", clk);
+  snprintf(buf, sizeof buf, "%s", clk);
   lv_label_set_text(status_lbl, buf);
   update_status_icons(&st);
   if (status_box) update_status_box(&st);
@@ -5325,21 +5416,21 @@ static void saver_open(void) {
   lv_obj_set_size(SV.box, 392, LV_SIZE_CONTENT);
   lv_obj_set_flex_flow(SV.box, LV_FLEX_FLOW_COLUMN);
   lv_obj_remove_flag(SV.box, LV_OBJ_FLAG_SCROLLABLE);
-  SV.clock = label(SV.box, "", &kz_disp_16, 0x8A7F76);
-  SV.state = label(SV.box, "", &kz_text_14b, 0xEDE4D8);
-  SV.pct = label(SV.box, "", &kz_disp_72, 0xFFFFFF);
+  SV.clock = label(SV.box, "", &kz_18b, 0x8A7F76);
+  SV.state = label(SV.box, "", &kz_15b, 0xEDE4D8);
+  SV.pct = label(SV.box, "", &kz_72b, 0xFFFFFF);
   SV.bar = lv_bar_create(SV.box);
   lv_obj_set_size(SV.bar, lv_pct(100), 8);
   lv_obj_set_style_bg_color(SV.bar, lv_color_hex(0x2A2522), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(SV.bar, LV_OPA_COVER, LV_PART_MAIN);
-  lv_obj_set_style_bg_color(SV.bar, C(C_LAUCH), LV_PART_INDICATOR);
+  lv_obj_set_style_bg_color(SV.bar, C(C_AKZENT), LV_PART_INDICATOR);
   lv_obj_set_style_radius(SV.bar, 4, LV_PART_MAIN);
   lv_obj_set_style_radius(SV.bar, 4, LV_PART_INDICATOR);
   lv_bar_set_range(SV.bar, 0, 100);
-  SV.file = label(SV.box, "", &kz_text_12b, 0xEDE4D8);
+  SV.file = label(SV.box, "", &kz_13b, 0xEDE4D8);
   lv_label_set_long_mode(SV.file, LV_LABEL_LONG_DOT);
   lv_obj_set_width(SV.file, lv_pct(100));
-  SV.line = label(SV.box, "", &kz_text_12, 0xA89C92);
+  SV.line = label(SV.box, "", &kz_13, 0xA89C92);
   lv_obj_set_style_margin_top(SV.bar, 6, 0);
   lv_obj_set_style_margin_top(SV.file, 12, 0);
   state_t st;
@@ -5411,6 +5502,8 @@ void ui_debug_open(int what) {
   state_unlock();
   ui_update(true);
   if (what == 0) status_cb(NULL);
+  else if (what == 60) akzent_open(NULL);
+  else if (what > 60 && what <= 60 + F_AKZENTE) akzent_setzen(akzent_liste[what - 61].farbe), g_cfg.accent = (int)akzent_liste[what - 61].farbe, akzent_neu(NULL);
   else if (what == 1) filament_editor(0, &st.slot[0]);
   else if (what == 3) tune_open(NULL);
   else if (what == 4) file_detail_open(0);
@@ -5797,8 +5890,8 @@ int ui_busy_test(void) {
   bool ok = !strcmp(st.main_state, "BED_LEVELING") && !strcmp(st.action_code, "BED_PRESCANNING");
   printf("%s  Zustand 3/258 erkannt: %s %s\n", ok ? "ok  " : "FEHLT", st.main_state, st.action_code), bad += !ok;
   ui_update(true);
-  ok = AC.root && !strcmp(lv_label_get_text(AC.step), "Bett heizt auf") && !strcmp(lv_label_get_text(AC.detail), "54 von 56 °C");
-  printf("%s  Anzeige: %s | %s\n", ok ? "ok  " : "FEHLT", AC.root ? lv_label_get_text(AC.step) : "-", AC.root ? lv_label_get_text(AC.detail) : "-"), bad += !ok;
+  ok = AC.root && !strcmp(lv_label_get_text(AC.step), "Bett heizt auf") && !strcmp(lv_label_get_text(AC.gross), "54°") && !strcmp(lv_label_get_text(AC.klein), "von 56°");
+  printf("%s  Anzeige: %s | %s %s\n", ok ? "ok  " : "FEHLT", AC.root ? lv_label_get_text(AC.step) : "-", AC.root ? lv_label_get_text(AC.gross) : "-", AC.root ? lv_label_get_text(AC.klein) : "-"), bad += !ok;
   return !bad;
 }
 

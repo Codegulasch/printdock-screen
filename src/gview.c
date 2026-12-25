@@ -16,8 +16,8 @@
 #include "state.h"
 
 #define LAYER_MAX_BYTES (32u << 20)
-#define BG 0xF6F0E7u
-#define GRID 0xE6DCCEu
+#define BG 0xF5F6F4u
+#define GRID 0xDDE0DBu
 
 // ---------------------------------------------------------------- G-Code lesen
 enum { T_OTHER, T_OUTER, T_WALL, T_INFILL, T_SOLID, T_SUPPORT, T_CUSTOM };

@@ -516,10 +516,10 @@
 /*Optionally declare custom fonts here.
  *You can use these fonts as default font too and they will be available globally.
  *E.g. #define LV_FONT_CUSTOM_DECLARE   LV_FONT_DECLARE(my_font_1) LV_FONT_DECLARE(my_font_2)*/
-#define LV_FONT_CUSTOM_DECLARE LV_FONT_DECLARE(kz_text_12) LV_FONT_DECLARE(kz_text_12b) LV_FONT_DECLARE(kz_text_14b) LV_FONT_DECLARE(kz_disp_16) LV_FONT_DECLARE(kz_disp_20) LV_FONT_DECLARE(kz_disp_30) LV_FONT_DECLARE(kz_disp_72) LV_FONT_DECLARE(kz_mono_10) LV_FONT_DECLARE(kz_icons_14) LV_FONT_DECLARE(kz_icons_22)
+#define LV_FONT_CUSTOM_DECLARE LV_FONT_DECLARE(kz_12) LV_FONT_DECLARE(kz_13) LV_FONT_DECLARE(kz_13b) LV_FONT_DECLARE(kz_15b) LV_FONT_DECLARE(kz_18b) LV_FONT_DECLARE(kz_22b) LV_FONT_DECLARE(kz_30b) LV_FONT_DECLARE(kz_48b) LV_FONT_DECLARE(kz_72b) LV_FONT_DECLARE(kz_icons_14) LV_FONT_DECLARE(kz_icons_22)
 
 /*Always set a default font*/
-#define LV_FONT_DEFAULT &kz_text_12
+#define LV_FONT_DEFAULT &kz_13
 
 /*Enable handling large font and/or fonts with a lot of characters.
  *The limit depends on the font size, font face and bpp.
@@ -991,7 +991,11 @@
 #endif
 
 /*Driver for /dev/fb*/
+#ifdef __linux__
 #define LV_USE_LINUX_FBDEV      1
+#else
+#define LV_USE_LINUX_FBDEV      0 // Simulator auf dem Mac
+#endif
 #if LV_USE_LINUX_FBDEV
     #define LV_LINUX_FBDEV_BSD           0
     #define LV_LINUX_FBDEV_RENDER_MODE   LV_DISPLAY_RENDER_MODE_PARTIAL

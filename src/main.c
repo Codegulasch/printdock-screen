@@ -17,6 +17,7 @@
 #include "config.h"
 #include "data.h"
 #include "display.h"
+#include "farben.h"
 #include "lvgl.h"
 #include "moonraker.h"
 #include "state.h"
@@ -335,6 +336,7 @@ static int run_sim(const char *dir) {
     { PAGE_START, 23, "74-pause-planen", 0 }, { PAGE_START, 24, "75-geplante-pause", 0 },
     { PAGE_START, 25, "76-schichten-live", 0 }, { PAGE_START, 26, "77-schichten-lupe", 0 }, { PAGE_JOBS, 27, "78-schichten-vorschau", 1 },
     { PAGE_MAINT, 28, "79-bettkarte", 1 }, { PAGE_START, 29, "80-alarm-pause", 0 }, { PAGE_START, 31, "81-alarm-stoerung", 0 },
+    { PAGE_SETTINGS, 60, "a1-akzentfarbe", 1 }, { PAGE_SETTINGS, 62, "a2-akzent-stahlblau", 1 }, { PAGE_START, -1, "a3-stahlblau-druck", 0 }, { PAGE_FILAMENT, 43, "a4-stahlblau-spule", 1 }, { PAGE_SETTINGS, 61, "a5-akzent-zurueck", 1 },
     { PAGE_FILAMENT, 40, "82-spule-1-welche", 1 },
     { PAGE_FILAMENT, 41, "83-spule-2-raus", 1 },
     { PAGE_FILAMENT, 42, "84-spule-3-heizt", 1 },
@@ -438,6 +440,7 @@ int main(int argc, char **argv) {
   setvbuf(stderr, NULL, _IOLBF, 0);
   state_init();
   bool have_cfg = config_load(cfg_path);
+  akzent_setzen((uint32_t)g_cfg.accent);
   lv_init();
   lv_tick_set_cb(tick_ms);
 

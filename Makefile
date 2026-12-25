@@ -20,6 +20,10 @@ SRC := $(APP_SRC) $(LVGL_SRC)
 CFLAGS := -O2 -std=gnu11 -Isrc -Ithird_party/lvgl -Ithird_party/cjson \
           -DLV_CONF_INCLUDE_SIMPLE -DLV_LVGL_H_INCLUDE_SIMPLE -Wall -Wno-unused-function
 LDLIBS := -lpthread -lm
+SIM_CFLAGS :=
+ifeq ($(shell uname),Darwin)
+SIM_CFLAGS := -Itests/mac -include tests/mac/mac.h
+endif
 
 U1_OBJ := $(SRC:%.c=build/u1/obj/%.o)
 SIM_OBJ := $(SRC:%.c=build/sim/obj/%.o)
@@ -39,7 +43,7 @@ build/u1/printdock-screen: $(U1_OBJ)
 
 build/sim/obj/%.o: %.c src/lv_conf.h
 	@mkdir -p $(dir $@)
-	@$(CC) $(CFLAGS) -c $< -o $@
+	@$(CC) $(CFLAGS) $(SIM_CFLAGS) -c $< -o $@
 
 build/sim/printdock-screen: $(SIM_OBJ)
 	$(CC) -o $@ $^ $(LDLIBS)

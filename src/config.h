@@ -15,6 +15,7 @@ typedef struct {
   int sleep_min;         // Ruhe nach … Minuten ohne Berührung, 0 = nie
   int sleep_mode;        // 0 dunkler, 1 Fortschritt groß (Schoner), 2 ganz aus
   int night_from, night_to; // nachts Display aus (Stunden), -1 = aus
+  int accent;            // Akzentfarbe 0xRRGGBB, in der Datei als "#RRGGBB"
   int alarm;             // großer Alarm bei Störung und ungeplanter Pause
   char light_on[96];     // G-Code für Licht an (leer = Knopf ausblenden)
   char light_off[96];

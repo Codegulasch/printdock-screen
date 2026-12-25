@@ -44,10 +44,12 @@ static void drm_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
     if (y < 0 || (uint32_t)y >= c->h) continue;
     memcpy(c->map + y * c->pitch + a.x1 * 4, src + (y - a.y1) * src_stride, aw * 4);
   }
+#ifdef __linux__
   if (lv_display_flush_is_last(disp)) {
     struct drm_mode_fb_dirty_cmd d = { .fb_id = c->fb_id };
     ioctl(c->fd, DRM_IOCTL_MODE_DIRTYFB, &d); // nicht jeder Treiber braucht das
   }
+#endif
   lv_display_flush_ready(disp);
 }
 
@@ -163,12 +165,17 @@ fail:
 // ---------------------------------------------------------------- Framebuffer (Rückfallebene)
 
 lv_display_t *display_fb_create(const char *dev, int rotation) {
+#ifndef __linux__
+  (void)dev; (void)rotation;
+  return NULL;
+#else
   if (access(dev, R_OK | W_OK) != 0) return NULL;
   lv_display_t *disp = lv_linux_fbdev_create();
   if (!disp) return NULL;
   lv_linux_fbdev_set_file(disp, dev);
   lv_display_set_rotation(disp, rotation == 90 ? LV_DISPLAY_ROTATION_90 : rotation == 180 ? LV_DISPLAY_ROTATION_180 : rotation == 270 ? LV_DISPLAY_ROTATION_270 : LV_DISPLAY_ROTATION_0);
   return disp;
+#endif
 }
 
 // ---------------------------------------------------------------- Simulator (für Bildschirmfotos)

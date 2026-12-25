@@ -108,7 +108,7 @@ make shots    # Simulator: Bildschirmfotos aller Seiten nach docs/bilder/
 
 LVGL und cJSON holt das Makefile beim ersten Aufruf nach `third_party/`. Bei einem Tag `v*` baut GitHub Actions das Paket und hängt es an das Release.
 
-Aufbau: C mit [LVGL 9](https://lvgl.io), eigener DRM-Treiber ohne libdrm (`src/display.c`), Touch über evdev, Moonraker per HTTP (`src/moonraker.c`). Schriften (Archivo, IBM Plex Sans, JetBrains Mono) und Logo sind fest eingebaut – siehe [THIRD_PARTY.md](THIRD_PARTY.md).
+Aufbau: C mit [LVGL 9](https://lvgl.io), eigener DRM-Treiber ohne libdrm (`src/display.c`), Touch über evdev, Moonraker per HTTP (`src/moonraker.c`). Schrift (Archivo) und Logo sind fest eingebaut – siehe [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## Lizenz
 

@@ -68,7 +68,7 @@ What it does:
 
 ## Configuration
 
-`/userdata/printdock-screen/config.json` – created on first start: `moonraker`, `display` (`auto`/`drm`/`fb`), `rotation`, `brightness`, `sleep_min`, `light_on`/`light_off` (G-code; empty hides the light button), `preheat_pla`, `preheat_petg`. Restart after changes: `/userdata/printdock-screen/printdock-screen.sh neustart`.
+`/userdata/printdock-screen/config.json` – created on first start: `moonraker`, `display` (`auto`/`drm`/`fb`), `rotation`, `brightness`, `accent` (accent colour, `#RRGGBB`), `sleep_min`, `light_on`/`light_off` (G-code; empty hides the light button), `preheat_pla`, `preheat_petg`. Restart after changes: `/userdata/printdock-screen/printdock-screen.sh neustart`.
 
 ## Troubleshooting
 

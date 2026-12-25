@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.0
+
+- **Neues Aussehen:** ruhiger grauer Grund, weiße Kästen, dunkle Leiste links und dunkle Kopfzeilen, eine Schrift für alles, größere Knöpfe. Zustände haben Farbe und Form: Dreieck druckt, zwei Balken wartet, Ring frei, Warndreieck Störung.
+- **Akzentfarbe wählbar:** Einstellungen → Akzentfarbe, acht Farben. Jede andere Farbe geht über `"accent": "#RRGGBB"` in der `config.json`. Statusfarben bleiben gleich.
+- **Räumliche Bilder:** Spulen in ihrer Farbe und so voll, wie sie noch sind, auf der Filament-Seite und im Assistenten. „Läuft gerade“ zeigt Druckbett oder Druckkopf und hakt gemessene Punkte ab.
+- **Druck-Seite:** Vorschaubild des Teils, Antippen zeigt die Schichten.
+- **Steuern:** Pfeile statt X und Y, Lüfter mit 50 %.
+- Köpfe heißen überall „Kopf 1“ bis „Kopf 4“ statt T0 bis T3.
+
 ## 0.11.1
 
 - **Fehler behoben:** Der U1 meldet seinen Zustand als Zahl. PDS hat ihn deshalb auf dem echten Gerät nie erkannt.
