@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.0
+
+- **Pause schon beim Vorbereiten:** Zeile „Pause einlegen“ unter den Druckoptionen. Die Schicht wird in der Schicht-Ansicht ausgesucht, mit Höhe in mm. Die Pause wird vor dem Start gesetzt.
+- **Gegen Einbrennen:** Die Ruhe-Anzeige wandert jede Minute ein Stück. Bei „nur dunkler“ übernimmt sie nach 10 Minuten Ruhe.
+
 ## 0.10.0
 - **Spule wechseln, Schritt für Schritt:** neuer Assistent auf der Filament-Seite mit Bild und kurzen Sätzen: altes Filament raus, Spule abnehmen, neue Sorte antippen, einstecken, laden. Springt von selbst weiter, wenn das Filament draußen oder eingesteckt ist. Original-Spulen erkennt der U1 am Tag, PrintDock-Spulen werden gleich zugeordnet. TPU mit eigenem Ablauf von Hand.
 - **Spule im Druck leer:** Der Dialog bietet „Neue Spule einlegen“ an und führt bis zum Weiterdrucken. Die Sorte wird dabei wieder eingetragen, weil der U1 sie vergisst.

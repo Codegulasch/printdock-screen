@@ -319,8 +319,14 @@ static struct {
   int kind; // 1 Anpassen, 2 Datei, 3 Verlauf, 4 PrintDock-Auftrag, 5 Spule wählen, 6 Vorbereiten, 7 Kamera, 8 Druck fertig, 9 Objekte, 10 Bettschrauben, 11 Pause planen, 12 Schichten, 13 Bettkarte, 14 Spule wechseln, 15 Mehr zum Filament
   int idx;
 } OV;
+static bool ly_pickmode;
+static void prep_back(void);
 static void ov_close(lv_event_t *e) {
   (void)e;
+  if (OV.root && OV.kind == 12 && ly_pickmode) {
+    prep_back();
+    return;
+  }
   if (OV.root) lv_obj_delete_async(OV.root);
   OV.root = NULL;
   OV.kind = 0;
@@ -902,6 +908,8 @@ static lv_obj_t *canvas_new(lv_obj_t *parent) {
   lv_canvas_set_buffer(c, canvas_px, GV_PX, GV_PX, LV_COLOR_FORMAT_XRGB8888);
   return c;
 }
+static void prep_pause_done(int layer, float z); // ly_pickmode: Schicht für die Pause beim Vorbereiten aussuchen
+static int prep_pause_layer(void);
 static struct {
   char path[160];
   lv_obj_t *cv, *dot, *slider, *num, *of, *z, *msg, *live, *pause;
@@ -947,6 +955,12 @@ static void ly_zoom_cb(lv_event_t *e) {
 static void ly_pause_cb(lv_event_t *e) {
   (void)e;
   int no = gv_number(LY.sel);
+  if (ly_pickmode) {
+    gv_info_t g;
+    gv_info(&g);
+    if (LY.init && no >= 2) prep_pause_done(no, g.idx == LY.sel ? g.z : 0);
+    return;
+  }
   state_lock();
   int cur = g_state.layer, set = g_state.pause_layer;
   state_unlock();
@@ -985,6 +999,7 @@ static void ly_tick_cb(lv_timer_t *tm) {
     enable(LY.slider, LY.n > 1);
     show(LY.msg, false);
     if (LY.printing) gv_live(true);
+    else if (ly_pickmode) ly_pick(prep_pause_layer() ? gv_find(prep_pause_layer()) : LY.n / 2);
     else ly_pick(0);
     return;
   }
@@ -1011,12 +1026,21 @@ static void ly_tick_cb(lv_timer_t *tm) {
   state_lock();
   int cur = g_state.layer, set = g_state.pause_layer, tot = g_state.layer_total;
   state_unlock();
+  if (ly_pickmode) {
+    show(LY.pause, true);
+    enable(LY.pause, no >= 2); // vor der ersten Schicht braucht es keine Pause
+    return;
+  }
   show(LY.pause, LY.printing && tot > 0);
   if (LY.printing && tot > 0) {
     bool del = set && set == no;
     enable(LY.pause, del || no > cur + 1);
     btn_text(LY.pause, del ? "Pause löschen" : "Hier pausieren");
   }
+}
+static void ly_nopause_cb(lv_event_t *e) {
+  (void)e;
+  prep_pause_done(0, 0);
 }
 static void layers_open(const char *path) {
   char p[160];
@@ -1085,6 +1109,12 @@ static void layers_open(const char *path) {
   LY.pause = button(c, "Hier pausieren", B_NORMAL, ly_pause_cb, NULL);
   lv_obj_set_width(LY.pause, lv_pct(100));
   show(LY.pause, false);
+  if (ly_pickmode) {
+    lv_label_set_text(OV.title, "Vor welcher Schicht anhalten?");
+    btn_text(LY.pause, "Hier pausieren");
+    lv_obj_add_style(LY.pause, &st_btn_go, 0);
+    lv_obj_set_width(button(c, "Ohne Pause", B_NORMAL, ly_nopause_cb, NULL), lv_pct(100));
+  }
   lv_obj_t *h = label(c, "Bild antippen: Lupe an und aus", &kz_text_12, C_GED);
   lv_obj_set_width(h, lv_pct(100));
   lv_label_set_long_mode(h, LV_LABEL_LONG_WRAP);
@@ -1093,6 +1123,7 @@ static void layers_open(const char *path) {
 }
 static void layers_print_cb(lv_event_t *e) { // Schichten des laufenden Drucks
   (void)e;
+  ly_pickmode = false;
   char p[160];
   state_lock();
   snprintf(p, sizeof p, "%s", g_state.filename);
@@ -1755,6 +1786,9 @@ static struct {
   jobinfo_t *ji;
   int map[JI_MAX];        // Filament → Werkzeug
   bool opt[3];            // Bett vermessen, Fluss kalibrieren, Zeitraffer
+  int pause;              // Pause vor dieser Schicht, 0 = keine
+  float pause_z;
+  bool keep_map;          // Zuordnung von Hand nicht neu vorschlagen
   lv_obj_t *tgt[JI_MAX], *tgt_sw[JI_MAX], *warn[JI_MAX], *start;
 } PR;
 
@@ -1977,12 +2011,21 @@ static void prep_start_cb(lv_event_t *e) {
     for (int t = 0; t < PDS_TOOLS; t++) if (used_t[t]) l += snprintf(g + l, sizeof g - l, "%s%d", first ? "" : ",", t), first = false;
     l += snprintf(g + l, sizeof g - l, "]");
   }
-  pds_log("start: %s", g);
+  // vorher setzen: die Pause gilt auch für die ersten Schichten; „keine“ räumt einen alten Rest weg
+  mr_gcode("SET_PAUSE_AT_LAYER ENABLE=%d LAYER=%d", PR.pause > 0, PR.pause);
+  pds_log("start: %s (Pause %d)", g, PR.pause);
   mr_gcode_tag(TAG_PRINT, "%s", g);
   ov_close(NULL);
   toast("Druck startet …");
   ui_show(PAGE_START);
 }
+
+static void prep_pause_cb(lv_event_t *e) {
+  (void)e;
+  ly_pickmode = true;
+  layers_open(PR.path);
+}
+static int prep_pause_layer(void) { return PR.pause; }
 
 static void prep_build(void) {
   lv_obj_t *b = OV.body;
@@ -2016,7 +2059,8 @@ static void prep_build(void) {
     lv_obj_set_width(x, lv_pct(100));
     lv_label_set_long_mode(x, LV_LABEL_LONG_WRAP);
   }
-  prep_automap(&st);
+  if (!PR.keep_map) prep_automap(&st);
+  PR.keep_map = true;
   for (int i = 0; i < j->n; i++) {
     const ji_fil_t *f = &j->f[i];
     if (!f->used) continue;
@@ -2082,9 +2126,31 @@ static void prep_build(void) {
     if (PR.opt[k]) lv_obj_add_state(sw, LV_STATE_CHECKED);
     lv_obj_add_event_cb(sw, prep_opt_cb, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)k);
   }
+  lv_obj_t *pc = card(b);
+  lv_obj_set_size(pc, lv_pct(100), 44);
+  lv_obj_set_style_pad_hor(pc, 10, 0);
+  lv_obj_set_flex_flow(pc, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(pc, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  label(pc, "Pause einlegen", &kz_text_12, C_TINTE);
+  if (PR.pause && PR.pause_z > 0) {
+    char z[16];
+    snprintf(z, sizeof z, "%.1f", PR.pause_z);
+    for (char *c = z; *c; c++) if (*c == '.') *c = ',';
+    snprintf(t, sizeof t, "vor Schicht %d  ·  %s mm", PR.pause, z);
+  } else if (PR.pause) snprintf(t, sizeof t, "vor Schicht %d", PR.pause);
+  else snprintf(t, sizeof t, "keine");
+  lv_obj_t *pb = button(pc, t, PR.pause ? B_GO : B_NORMAL, prep_pause_cb, NULL);
+  lv_obj_set_size(pb, 220, 34);
   prep_refresh();
 }
 
+static void prep_frame(void) {
+  lv_obj_t *b = ov_open(6, "Druck vorbereiten", true);
+  label(b, "Datei wird gelesen …", &kz_text_12, C_GED);
+  PR.start = button(OV.foot, "Drucken", B_GO, prep_start_cb, NULL);
+  lv_obj_set_flex_grow(PR.start, 1);
+  enable(PR.start, false);
+}
 static void prep_open(const char *path, const char *name) {
   if (!printer_ready()) {
     toast("Der Drucker ist gerade nicht bereit");
@@ -2099,12 +2165,22 @@ static void prep_open(const char *path, const char *name) {
   PR.opt[1] = g_state.pref_flow_calib;
   PR.opt[2] = g_state.pref_timelapse;
   state_unlock();
-  lv_obj_t *b = ov_open(6, "Druck vorbereiten", true);
-  label(b, "Datei wird gelesen …", &kz_text_12, C_GED);
-  PR.start = button(OV.foot, "Drucken", B_GO, prep_start_cb, NULL);
-  lv_obj_set_flex_grow(PR.start, 1);
-  enable(PR.start, false);
+  PR.pause = 0;
+  PR.pause_z = 0;
+  PR.keep_map = false;
+  prep_frame();
   data_want_jobinfo(path);
+}
+static void prep_back(void) {
+  ly_pickmode = false;
+  prep_frame();
+  if (PR.ji) prep_build();
+}
+static void prep_pause_done(int layer, float z) {
+  PR.pause = layer;
+  PR.pause_z = z;
+  prep_back();
+  if (OV.body) lv_obj_scroll_to_y(OV.body, LV_COORD_MAX, LV_ANIM_OFF);
 }
 
 static void print_cb(lv_event_t *e) {
@@ -2152,6 +2228,7 @@ static void detail_head(lv_obj_t *b, const thumb_t *t, const char *icon, const c
 
 static void layers_file_cb(lv_event_t *e) {
   (void)e;
+  ly_pickmode = false;
   layers_open(act_path);
 }
 static void file_detail_open(int i) {
@@ -2747,6 +2824,7 @@ static void cal_ask(int k) {
 static void cal_check(const state_t *st) {
   if (st->done_seq == M.seen_seq) return;
   M.seen_seq = st->done_seq;
+  if (st->done_tag == 301 /* TAG_PRINT */ && !st->done_ok) mr_gcode("SET_PAUSE_AT_LAYER ENABLE=0 LAYER=0");
   char t[240];
   switch (st->done_tag) {
     case TAG_XY1:
@@ -4985,8 +5063,10 @@ int ui_exit_request(void) { return exit_code; }
 static int rest;                  // 0 wach, sonst g_cfg.sleep_mode + 1 bzw. 3 (Nacht)
 static lv_obj_t *wake_catcher;    // fängt die erste Berührung ab (weckt nur, löst nichts aus)
 static struct {
-  lv_obj_t *root, *pct, *state, *file, *line, *clock, *bar;
+  lv_obj_t *root, *box, *pct, *state, *file, *line, *clock, *bar;
 } SV;
+static uint32_t rest_since;
+#define SAVER_AFTER_DIM_MS (10u * 60000u)
 static uint32_t last_bl_write;
 static bool night_now(void) {
   if (g_cfg.night_from < 0 || g_cfg.night_to < 0 || g_cfg.night_from == g_cfg.night_to) return false;
@@ -5013,6 +5093,19 @@ void ui_wake(void) {
 static void wake_cb(lv_event_t *e) {
   (void)e;
   ui_wake();
+}
+// Gegen Einbrennen: der ganze Block wandert jede Minute ein Stück und läuft dabei über die Fläche
+static int zigzag(long v, int max) {
+  if (max <= 0) return 0;
+  long m = v % (2L * max);
+  return (int)(m <= max ? m : 2L * max - m);
+}
+static void saver_move(bool busy, time_t now) {
+  int w = busy ? 392 : 280;
+  lv_obj_set_width(SV.box, w);
+  lv_obj_update_layout(SV.box);
+  long n = (long)(now / 60);
+  lv_obj_set_pos(SV.box, 8 + zigzag(n * 23, 480 - 16 - w), 8 + zigzag(n * 31, 320 - 16 - lv_obj_get_height(SV.box)));
 }
 static void saver_update(const state_t *st) {
   if (!SV.root) return;
@@ -5056,6 +5149,7 @@ static void saver_update(const state_t *st) {
     snprintf(b, sizeof b, "Düse %.0f°  ·  Bett %.0f°", st->ext[st->active_tool >= 0 ? st->active_tool : 0].temp, st->bed.temp);
     lv_label_set_text(SV.line, b);
   }
+  saver_move(busy, now);
 }
 static void saver_open(void) {
   saver_close();
@@ -5064,15 +5158,16 @@ static void saver_open(void) {
   lv_obj_set_size(SV.root, lv_pct(100), lv_pct(100));
   lv_obj_set_style_bg_color(SV.root, lv_color_hex(0x0E0C0B), 0);
   lv_obj_set_style_bg_opa(SV.root, LV_OPA_COVER, 0);
-  lv_obj_set_style_pad_all(SV.root, 22, 0);
-  lv_obj_set_flex_flow(SV.root, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_flex_align(SV.root, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-  lv_obj_set_style_pad_top(SV.root, 46, 0);
   lv_obj_remove_flag(SV.root, LV_OBJ_FLAG_SCROLLABLE);
-  SV.clock = label(SV.root, "", &kz_disp_16, 0x8A7F76);
-  SV.state = label(SV.root, "", &kz_text_14b, 0xEDE4D8);
-  SV.pct = label(SV.root, "", &kz_disp_72, 0xFFFFFF);
-  SV.bar = lv_bar_create(SV.root);
+  SV.box = lv_obj_create(SV.root);
+  lv_obj_remove_style_all(SV.box);
+  lv_obj_set_size(SV.box, 392, LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(SV.box, LV_FLEX_FLOW_COLUMN);
+  lv_obj_remove_flag(SV.box, LV_OBJ_FLAG_SCROLLABLE);
+  SV.clock = label(SV.box, "", &kz_disp_16, 0x8A7F76);
+  SV.state = label(SV.box, "", &kz_text_14b, 0xEDE4D8);
+  SV.pct = label(SV.box, "", &kz_disp_72, 0xFFFFFF);
+  SV.bar = lv_bar_create(SV.box);
   lv_obj_set_size(SV.bar, lv_pct(100), 8);
   lv_obj_set_style_bg_color(SV.bar, lv_color_hex(0x2A2522), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(SV.bar, LV_OPA_COVER, LV_PART_MAIN);
@@ -5080,10 +5175,10 @@ static void saver_open(void) {
   lv_obj_set_style_radius(SV.bar, 4, LV_PART_MAIN);
   lv_obj_set_style_radius(SV.bar, 4, LV_PART_INDICATOR);
   lv_bar_set_range(SV.bar, 0, 100);
-  SV.file = label(SV.root, "", &kz_text_12b, 0xEDE4D8);
+  SV.file = label(SV.box, "", &kz_text_12b, 0xEDE4D8);
   lv_label_set_long_mode(SV.file, LV_LABEL_LONG_DOT);
   lv_obj_set_width(SV.file, lv_pct(100));
-  SV.line = label(SV.root, "", &kz_text_12, 0xA89C92);
+  SV.line = label(SV.box, "", &kz_text_12, 0xA89C92);
   lv_obj_set_style_margin_top(SV.bar, 6, 0);
   lv_obj_set_style_margin_top(SV.file, 12, 0);
   state_t st;
@@ -5095,6 +5190,7 @@ static void saver_open(void) {
 static void rest_enter(int mode) {
   if (OV.kind == 12) ov_close(NULL); // Live-Ansicht nicht im Dunkeln weiterlaufen lassen
   rest = mode;
+  rest_since = lv_tick_get();
   if (mode == 2) { // Fortschritt groß, Display gedimmt
     saver_open();
     backlight_set(g_cfg.backlight, g_cfg.brightness / 3 < 20 ? 20 : g_cfg.brightness / 3);
@@ -5124,7 +5220,12 @@ void ui_sleep_tick(void) {
   if (event && rest) ui_wake();
   bool alarm = alarm_tick(&st);
   if (rest) {
-    if (rest == 2) saver_update(&st);
+    // „nur dunkler“ lässt die Oberfläche stehen – nach einer Weile übernimmt die wandernde Anzeige
+    if (rest == 1 && !SV.root && lv_tick_elaps(rest_since) > SAVER_AFTER_DIM_MS) {
+      saver_open();
+      if (wake_catcher) lv_obj_move_foreground(wake_catcher);
+    }
+    if (SV.root) saver_update(&st);
     if (rest == 3 && !night_now()) ui_wake();
     return;
   }
@@ -5357,6 +5458,20 @@ void ui_debug_open(int what) {
     state_lock();
     g_state.slot[0] = s0;
     state_unlock();
+  } else if (what == 54 || what == 55) { // Pause beim Vorbereiten: Zeile und Auswahl
+    ui_debug_open(6);
+    gv_sim(40, 0);
+    if (what == 55) {
+      snprintf(PR.path, sizeof PR.path, "Halterung_Werkbank_v3.gcode"); // die Beispieldatei gibt es wirklich
+      prep_pause_cb(NULL);
+      for (int i = 0; i < 25; i++) usleep(60000), lv_timer_handler();
+      ly_pick(39);
+      for (int i = 0; i < 12; i++) usleep(60000), lv_timer_handler();
+    } else {
+      prep_pause_done(40, 8.0f);
+      lv_obj_update_layout(OV.body);
+      lv_obj_scroll_to_y(OV.body, LV_COORD_MAX, LV_ANIM_OFF);
+    }
   } else if (what == 30) {
     do_screws();
   } else if (what == 21) { // KI-Überwachung in den Einstellungen
@@ -5414,6 +5529,91 @@ void ui_debug_open(int what) {
 }
 
 // Ablauf-Test: tut, was ein Mensch am Display täte, und protokolliert die Anzeige
+// Pause beim Vorbereiten gegen tests/fake_pause.py durchspielen; 1 = alles wie erwartet
+static void pump_ui(int n) {
+  for (int i = 0; i < n; i++) usleep(30000), lv_timer_handler();
+}
+static jobinfo_t *test_jobinfo(void) {
+  jobinfo_t *j = calloc(1, sizeof *j);
+  snprintf(j->path, sizeof j->path, "%s", PR.path);
+  j->ok = true;
+  j->est = 3600;
+  j->n = 1;
+  snprintf(j->f[0].type, sizeof j->f[0].type, "PLA");
+  j->f[0].used = true;
+  j->f[0].temp = 220;
+  j->f[0].flow = 0.98f;
+  return j;
+}
+int ui_pause_test(const char *file) {
+#define CHECK(c, t) do { bool ok_ = (c); printf("%s  %s\n", ok_ ? "ok  " : "FEHLT", t); bad += !ok_; } while (0)
+  int bad = 0;
+  prep_open(file, "Test");
+  CHECK(OV.kind == 6, "Vorbereiten offen");
+  free(PR.ji);
+  PR.ji = test_jobinfo();
+  prep_build();
+  PR.map[0] = 2; // von Hand zugeordnet
+  prep_pause_cb(NULL);
+  for (int i = 0; i < 200 && !LY.init; i++) pump_ui(1);
+  pump_ui(20);
+  CHECK(OV.kind == 12 && LY.init, "Schichten zum Aussuchen offen");
+  ly_pick(39);
+  pump_ui(20);
+  int no = gv_number(LY.sel);
+  ly_pause_cb(NULL);
+  pump_ui(3);
+  CHECK(OV.kind == 6 && PR.pause == no && no > 1 && PR.pause_z > 0, "Schicht übernommen, zurück beim Vorbereiten");
+  printf("      Schicht %d bei %.2f mm\n", PR.pause, PR.pause_z);
+  CHECK(PR.map[0] == 2, "Zuordnung von Hand bleibt");
+  prep_pause_cb(NULL);
+  pump_ui(20);
+  ov_close(NULL); // Kreuz
+  pump_ui(3);
+  CHECK(OV.kind == 6 && PR.pause == no, "Kreuz führt zurück, Pause bleibt");
+  prep_pause_cb(NULL);
+  pump_ui(20);
+  ly_nopause_cb(NULL);
+  pump_ui(3);
+  CHECK(OV.kind == 6 && PR.pause == 0, "Ohne Pause");
+  prep_pause_cb(NULL);
+  for (int i = 0; i < 200 && !LY.init; i++) pump_ui(1);
+  ly_pick(39);
+  pump_ui(20);
+  ly_pause_cb(NULL);
+  pump_ui(3);
+  prep_start_cb(NULL);
+  pump_ui(20);
+  CHECK(OV.kind == 0, "gestartet");
+
+  // Ruhe: der Block wandert, „nur dunkler“ schaltet nach 10 Minuten um
+  g_cfg.sleep_mode = 0;
+  rest_enter(1);
+  ui_sleep_tick();
+  CHECK(!SV.root, "nur dunkler: zuerst bleibt die Oberfläche");
+  rest_since -= SAVER_AFTER_DIM_MS + 1000;
+  ui_sleep_tick();
+  CHECK(SV.root != NULL, "nach 10 Minuten wandernde Anzeige");
+  for (int busy = 0; busy < 2 && SV.root; busy++) {
+    int x0 = 999, x1 = 0, y0 = 999, y1 = 0, same = 0, px = -1, py = -1;
+    bool inside = true;
+    for (int m = 0; m < 240; m++) {
+      saver_move(busy, 1800000000 + m * 60);
+      lv_obj_update_layout(SV.box);
+      int x = lv_obj_get_x(SV.box), y = lv_obj_get_y(SV.box);
+      same += x == px && y == py, px = x, py = y;
+      x0 = x < x0 ? x : x0, x1 = x > x1 ? x : x1, y0 = y < y0 ? y : y0, y1 = y > y1 ? y : y1;
+      inside = inside && x >= 0 && y >= 0 && x + lv_obj_get_width(SV.box) <= 480 && y + lv_obj_get_height(SV.box) <= 320;
+    }
+    printf("      %s: x %d…%d, y %d…%d\n", busy ? "druckt" : "bereit", x0, x1, y0, y1);
+    CHECK(!same && inside && x1 - x0 > 50 && y1 - y0 > 50, "Block wandert jede Minute und bleibt im Bild");
+  }
+  ui_wake();
+  CHECK(!SV.root, "Berühren weckt");
+  return !bad;
+#undef CHECK
+}
+
 int ui_flow_step(bool abort_second) {
   static char last[300];
   char t[300] = "";
