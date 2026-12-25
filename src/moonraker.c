@@ -218,6 +218,8 @@ static void read_task_config(cJSON *ptc, slot_t *slots) {
     const char *ty = arr_str(t, i);
     cJSON *o = cJSON_IsArray(off) ? cJSON_GetArrayItem(off, i) : NULL;
     s->official = cJSON_IsTrue(o);
+    s->soft = cJSON_IsTrue(cJSON_GetArrayItem(obj(ptc, "filament_soft"), i));
+    s->exist = !cJSON_IsFalse(cJSON_GetArrayItem(obj(ptc, "filament_exist"), i));
     const char *r1 = arr_str(t, i), *r2 = arr_str(sub, i), *r3 = arr_str(ven, i);
     snprintf(s->type_raw, sizeof s->type_raw, "%s", meaningful(r1) ? r1 : "");
     snprintf(s->sub_raw, sizeof s->sub_raw, "%s", meaningful(r2) ? r2 : "");
@@ -439,6 +441,8 @@ static void poll_once(void) {
   for (int i = 0; i < PDS_TOOLS; i++) g_state.pref_end_unload[i] = cJSON_IsTrue(cJSON_GetArrayItem(eu, i));
   for (int t = 0; t < PDS_TOOLS; t++) {
     char k[40];
+    snprintf(k, sizeof k, t ? "extruder%d" : "extruder", t);
+    g_state.nozzle[t] = (float)num(obj(st, k), "nozzle_diameter", 0);
     snprintf(k, sizeof k, "filament_motion_sensor e%d_filament", t);
     cJSON *ms = obj(st, k);
     g_state.runout[t] = ms && cJSON_IsTrue(obj(ms, "enabled")) && cJSON_IsFalse(obj(ms, "filament_detected"));
@@ -538,6 +542,9 @@ static void poll_once(void) {
       if (t < 0 || t >= PDS_TOOLS) continue;
       g_state.feed[t].present = cJSON_IsTrue(obj(ch, "module_exist"));
       g_state.feed[t].detected = cJSON_IsTrue(obj(ch, "filament_detected"));
+      g_state.feed[t].auto_off = cJSON_IsTrue(obj(ch, "disable_auto"));
+      const char *ce = str(ch, "channel_error");
+      snprintf(g_state.feed[t].err, sizeof g_state.feed[t].err, "%s", ce ? ce : "");
       const char *cs = str(ch, "channel_state");
       snprintf(g_state.feed[t].state, sizeof g_state.feed[t].state, "%s", cs ? cs : "");
     }

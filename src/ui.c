@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdarg.h>
 #include <time.h>
 #include <unistd.h>
 #include "config.h"
@@ -24,6 +25,7 @@
 #define C_LAUCH_DUNKEL 0x266A3A
 #define C_EIGELB 0xF2B705
 #define C_SCHINKEN 0xE0607A
+#define C_SCHINKEN_TEXT 0xB3263E
 #define C_MAYO 0xEAD8A4
 #define C_SPUR 0xEFE6DA
 
@@ -314,7 +316,7 @@ static void confirm_ex(const char *title, const char *text, const char *ok, btn_
 
 static struct {
   lv_obj_t *root, *body, *foot, *title;
-  int kind; // 1 Anpassen, 2 Datei, 3 Verlauf, 4 PrintDock-Auftrag, 5 Spule wählen, 6 Vorbereiten, 7 Kamera, 8 Druck fertig, 9 Objekte, 10 Bettschrauben, 11 Pause planen, 12 Schichten, 13 Bettkarte
+  int kind; // 1 Anpassen, 2 Datei, 3 Verlauf, 4 PrintDock-Auftrag, 5 Spule wählen, 6 Vorbereiten, 7 Kamera, 8 Druck fertig, 9 Objekte, 10 Bettschrauben, 11 Pause planen, 12 Schichten, 13 Bettkarte, 14 Spule wechseln, 15 Mehr zum Filament
   int idx;
 } OV;
 static void ov_close(lv_event_t *e) {
@@ -1407,7 +1409,7 @@ static void update_start(const state_t *st) {
 static struct {
   lv_obj_t *card[PDS_TOOLS], *edge[PDS_TOOLS], *chip[PDS_TOOLS], *sw[PDS_TOOLS], *plus[PDS_TOOLS], *mat[PDS_TOOLS], *ven[PDS_TOOLS], *bar[PDS_TOOLS], *wt[PDS_TOOLS];
   lv_obj_t *pd[PDS_TOOLS], *feed[PDS_TOOLS];
-  lv_obj_t *btn_tool, *btn_edit, *btn_load, *btn_unload, *btn_spool;
+  lv_obj_t *btn_wiz, *btn_edit, *btn_more;
   int sel;
 } F;
 
@@ -1472,7 +1474,7 @@ static void unload_cb(lv_event_t *e) {
   if (busy_now()) return;
   act_slot = F.sel;
   char t[200];
-  snprintf(t, sizeof t, "T%d heizt auf, das Filament wird zurückgezogen und abgeschnitten. Danach kann die Spule raus.", F.sel);
+  snprintf(t, sizeof t, "T%d heizt auf, das Filament wird zurückgezogen. Danach kann die Spule raus.", F.sel);
   confirm("Filament entladen?", t, "Entladen", B_GO, do_unload);
 }
 
@@ -1541,6 +1543,29 @@ static void edit_cb(lv_event_t *e) {
   filament_editor(F.sel, &sl);
 }
 
+static void fw_open_cb(lv_event_t *e);
+static void more_do_cb(lv_event_t *e) {
+  int k = (int)(intptr_t)lv_event_get_user_data(e);
+  ov_close(NULL);
+  if (k == 0) load_cb(e);
+  else if (k == 1) unload_cb(e);
+  else if (k == 2) spool_cb(e);
+  else tool_cb(e);
+}
+static void fil_more_cb(lv_event_t *e) {
+  (void)e;
+  char t[48];
+  snprintf(t, sizeof t, "T%d · einzelne Schritte", F.sel);
+  lv_obj_t *b = ov_open(15, t, false);
+  state_lock();
+  bool loaded = g_state.slot[F.sel].loaded, active = g_state.active_tool == F.sel;
+  state_unlock();
+  list_item(b, NULL, ICON_PLUS, "Nur laden", "eingestecktes Filament bis zur Düse holen", "", C_GED, more_do_cb, (void *)0);
+  if (loaded) list_item(b, NULL, ICON_MINUS, "Nur entladen", "Filament zurückziehen, Spule bleibt eingestellt", "", C_GED, more_do_cb, (void *)1);
+  if (SP && SP->paired) list_item(b, NULL, ICON_SPOOL, "PrintDock-Spule zuordnen", "ohne das Filament zu wechseln", "", C_GED, more_do_cb, (void *)2);
+  if (!active) list_item(b, NULL, ICON_MOVE, "Kopf holen", "macht diesen Kopf zum aktiven", "", C_GED, more_do_cb, (void *)3);
+}
+
 static void page_filament(lv_obj_t *p) {
   lv_obj_t *c = col(p, 8);
   lv_obj_set_size(c, lv_pct(100), lv_pct(100));
@@ -1560,8 +1585,10 @@ static void page_filament(lv_obj_t *p) {
     lv_obj_t *h = row(k, 4);
     lv_obj_set_flex_align(h, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     char t[8];
-    snprintf(t, sizeof t, "T%d", i);
+    snprintf(t, sizeof t, "%d", i + 1);
     label(h, t, &kz_disp_16, C_TINTE);
+    snprintf(t, sizeof t, "T%d", i);
+    lv_obj_set_flex_grow(label(h, t, &kz_mono_10, C_GED), 1);
     F.chip[i] = label(h, "tag", &kz_mono_10, C_GED);
     lv_obj_add_style(F.chip[i], &st_chip, 0);
     F.sw[i] = box(k);
@@ -1591,13 +1618,12 @@ static void page_filament(lv_obj_t *p) {
   }
   lv_obj_t *br = row(c, 6);
   lv_obj_set_flex_align(br, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  F.btn_edit = button(br, "Einstellen", B_GO, edit_cb, NULL);
-  F.btn_load = button(br, "Laden", B_NORMAL, load_cb, NULL);
-  F.btn_unload = button(br, "Entladen", B_NORMAL, unload_cb, NULL);
-  F.btn_spool = button(br, "Spule", B_NORMAL, spool_cb, NULL);
-  F.btn_tool = button(br, "Aktivieren", B_NORMAL, tool_cb, NULL);
-  lv_obj_t *bs[5] = { F.btn_edit, F.btn_load, F.btn_unload, F.btn_spool, F.btn_tool };
-  for (int i = 0; i < 5; i++) lv_obj_set_flex_grow(bs[i], 1);
+  F.btn_wiz = button(br, "Spule wechseln", B_GO, fw_open_cb, NULL);
+  lv_obj_set_flex_grow(F.btn_wiz, 2);
+  F.btn_edit = button(br, "Sorte ändern", B_NORMAL, edit_cb, NULL);
+  lv_obj_set_flex_grow(F.btn_edit, 1);
+  F.btn_more = button(br, "Mehr", B_NORMAL, fil_more_cb, NULL);
+  lv_obj_set_width(F.btn_more, 80);
   F.sel = 0;
 }
 
@@ -1639,12 +1665,9 @@ static void update_filament(const state_t *st) {
     show(F.feed[i], ft[0] != 0);
   }
   bool ready = !printing && st->klippy == KLIPPY_READY;
-  enable(F.btn_tool, ready && F.sel != st->active_tool);
+  enable(F.btn_wiz, ready);
   enable(F.btn_edit, ready);
-  enable(F.btn_load, ready);
-  enable(F.btn_unload, ready && st->slot[F.sel].loaded);
-  show(F.btn_spool, SP && SP->paired);
-  enable(F.btn_spool, SP && SP->online);
+  enable(F.btn_more, ready);
 }
 
 // ---------------------------------------------------------------- Seiten, die PrintDock brauchen
@@ -1806,6 +1829,46 @@ static void prep_automap(const state_t *st) {
   }
 }
 
+// Welcher Kopf springt ein, wenn t leer wird? Gleiche Regeln wie die Firmware (INNER_AUTO_REPLENISH_FILAMENT).
+// Rückgabe: Kopf oder -1, dann steht in why der Grund.
+static int reserve_for(const state_t *st, int t, char *why, size_t n) {
+  if (!st->pref_replenish) {
+    snprintf(why, n, "automatisches Nachladen ist aus");
+    return -1;
+  }
+  const slot_t *a = &st->slot[t];
+  int best = -1, rank = 0;
+  uint32_t bd = 0xFFFFFFFF;
+  snprintf(why, n, "kein zweiter Kopf mit gleichem Filament");
+  for (int i = 0; i < PDS_TOOLS; i++) {
+    const slot_t *b = &st->slot[i];
+    if (i == t || !b->loaded) continue;
+    char w[80] = "";
+    int rk = 0;
+    if (strcmp(a->type_raw, b->type_raw)) continue;
+    if (!b->vendor_raw[0]) rk = 1, snprintf(w, sizeof w, "bei T%d fehlt der Hersteller", i);
+    else if (strcmp(a->vendor_raw, b->vendor_raw)) rk = 1, snprintf(w, sizeof w, "T%d hat einen anderen Hersteller", i);
+    else if (strcmp(a->sub_raw, b->sub_raw)) rk = 2, snprintf(w, sizeof w, "T%d hat eine andere Variante", i);
+    else if (st->nozzle[i] != st->nozzle[t]) rk = 3, snprintf(w, sizeof w, "T%d hat eine andere Düse", i);
+    else if (a->color != b->color && !st->pref_replenish_any_color) rk = 4, snprintf(w, sizeof w, "T%d hat eine andere Farbe", i);
+    else if (strcmp(st->feed[i].state, "load_finish") && (!st->feed[i].present || st->feed[i].auto_off || !st->feed[i].detected))
+      rk = 5, snprintf(w, sizeof w, "bei T%d ist nichts eingesteckt", i);
+    else {
+      uint32_t d = a->color == b->color ? 0 : (uint32_t)(color_delta(a->color, b->color) * 10) + 1;
+      if (d < bd) bd = d, best = i;
+      continue;
+    }
+    if (rk > rank) rank = rk, snprintf(why, n, "%s", w);
+  }
+  return best;
+}
+// Rest auf der Spule in g: PrintDock, sonst Tag, sonst -1
+static int spool_rest(const state_t *st, int t) {
+  int p = pd_spool_at(t);
+  if (p >= 0) return SP->spools[p].remaining;
+  return st->slot[t].weight_g > 0 ? st->slot[t].weight_g : -1;
+}
+
 static void prep_show_row(int i, const state_t *st) {
   int t = PR.map[i];
   const slot_t *s = &st->slot[t];
@@ -1814,11 +1877,27 @@ static void prep_show_row(int i, const state_t *st) {
   lv_label_set_text(PR.tgt[i], b);
   lv_obj_set_style_bg_color(PR.tgt_sw[i], C(s->loaded ? s->color : C_WERKBANK), 0);
   const ji_fil_t *f = &PR.ji->f[i];
-  char w[120] = "";
+  char w[320] = "";
   uint32_t wc = C_EIGELB;
   if (!s->loaded) snprintf(w, sizeof w, "T%d ist leer – Filament laden oder anderes Werkzeug wählen", t), wc = C_SCHINKEN;
   else if (f->type[0] && !type_match(f->type, s)) snprintf(w, sizeof w, "Material passt nicht: Datei %s, T%d %s", f->type, t, s->material);
   else if (f->has_color && color_delta(f->color, s->color) > 15) snprintf(w, sizeof w, "andere Farbe als im Slicer"), wc = C_GED;
+  if (s->loaded && wc != C_SCHINKEN) { // reicht die Spule?
+    float need = 0;
+    for (int k = 0; k < PR.ji->n; k++) if (PR.ji->f[k].used && PR.map[k] == t && PR.ji->f[k].grams > 0) need += PR.ji->f[k].grams;
+    int rest = spool_rest(st, t);
+    char q[180] = "", why[80];
+    if (need > 0 && rest >= 0 && need * 1.03f + 3 > rest) {
+      int rv = reserve_for(st, t, why, sizeof why);
+      if (rv >= 0) snprintf(q, sizeof q, "Spule wird leer (braucht %.0f g, noch %d g da). Danach druckt T%d weiter.", need, rest, rv);
+      else snprintf(q, sizeof q, "Spule reicht nicht: braucht %.0f g, noch %d g da. Kein Ersatz, %s.", need, rest, why);
+      wc = rv >= 0 ? C_GED : C_SCHINKEN_TEXT;
+    } else if (need > 0 && rest >= 0 && !w[0]) snprintf(q, sizeof q, "Spule reicht, danach sind noch etwa %.0f g übrig", rest - need), wc = C_LAUCH;
+    if (q[0]) {
+      size_t l = strlen(w);
+      snprintf(w + l, sizeof w - l, "%s%s", l ? "\n" : "", q);
+    }
+  }
   lv_label_set_text(PR.warn[i], w);
   lv_obj_set_style_text_color(PR.warn[i], C(wc), 0);
   show(PR.warn[i], w[0] != 0);
@@ -1979,7 +2058,7 @@ static void prep_build(void) {
     lv_obj_set_style_text_font(bl, &kz_text_12b, 0);
     lv_obj_set_flex_grow(bl, 1);
     lv_label_set_long_mode(bl, LV_LABEL_LONG_DOT);
-    PR.warn[i] = label(c, "", &kz_mono_10, C_EIGELB);
+    PR.warn[i] = label(c, "", &kz_text_12, C_EIGELB);
     lv_obj_set_width(PR.warn[i], lv_pct(100));
     lv_label_set_long_mode(PR.warn[i], LV_LABEL_LONG_WRAP);
   }
@@ -3833,6 +3912,698 @@ static void exc_clear(void) { mr_gcode("CLEAR_EXCEPTION ID=%d INDEX=%d CODE=%d",
 static void pl_restore(void) { mr_gcode("SDCARD_PRINT_PL_RESTORE"); toast("Druck wird fortgesetzt …"); ui_show(PAGE_START); }
 static void pl_clear(void) { mr_gcode("SDCARD_PRINT_PL_CLEAR_ENV"); }
 
+static void pz_resume(void);
+// ---------------------------------------------------------------- Assistent: Spule wechseln
+// Führt Schritt für Schritt durch Herausnehmen, Aussuchen, Einstecken und Laden. Springt von selbst weiter, wenn der U1
+// meldet, dass das Filament draußen bzw. eingesteckt ist. Weiches Filament (TPU) geht nicht durch den Einzug und wird von
+// Hand in den Schlauch geschoben. FW.resume: Spule ist im laufenden Druck leer, danach geht der Druck weiter.
+enum { TAG_FW = 341 };
+enum { FS_PICK, FS_OUT, FS_UNLOAD, FS_SOFTPULL, FS_PULL, FS_WHAT, FS_MAT, FS_COLOR, FS_INSERT, FS_PRELOAD, FS_SOFTPREP, FS_SOFTIN, FS_LOAD, FS_FLUSH, FS_FINISH, FS_RESUME, FS_DONE, FS_FAIL };
+typedef struct {
+  bool set;
+  char type[16], sub[24], vendor[32], name[64], pd[40];
+  uint32_t color;
+} fw_fil_t;
+static struct {
+  bool on, resume, soft, hot, emptied; // hot: weiches Filament, die Düse wartet geheizt auf den Menschen
+  int step, tool, retry;
+  bool pd_keep, by_tag;       // by_tag: der U1 soll die Sorte vom Tag der Spule lesen (macht er erst beim Einstecken)
+  uint32_t seq, since, tag_since;
+  bool tag_wait;
+  fw_fil_t old, neu;
+  lv_obj_t *stat, *bar, *dots[3], *lamp, *next;
+  lv_timer_t *timer;
+  int dir;                    // Bewegung im Bild: 1 hinein, -1 heraus, 0 steht
+} FW;
+
+static fw_fil_t fw_seen[PDS_TOOLS]; // zuletzt bekannte Sorte je Kopf: der U1 vergisst sie, sobald eine Spule leer ist
+static void fw_go(int step);
+static void fw_again_cb(lv_event_t *e);
+static bool fw_type_soft(const char *t) { return !strncasecmp(t, "TPU", 3) || !strncasecmp(t, "PEBA", 4) || !strncasecmp(t, "TPE", 3); }
+static void fw_cmd(const char *fmt, ...) {
+  char g[400];
+  va_list a;
+  va_start(a, fmt);
+  vsnprintf(g, sizeof g, fmt, a);
+  va_end(a);
+  state_lock();
+  FW.seq = g_state.done_seq;
+  state_unlock();
+  pds_log("spule: %s", g);
+  mr_gcode_tag(TAG_FW, "%s", g);
+}
+static void fw_from_slot(fw_fil_t *f, const slot_t *s) {
+  memset(f, 0, sizeof *f);
+  if (!s->loaded || !s->type_raw[0]) return;
+  f->set = true;
+  snprintf(f->type, sizeof f->type, "%s", s->type_raw);
+  snprintf(f->sub, sizeof f->sub, "%s", s->sub_raw);
+  snprintf(f->vendor, sizeof f->vendor, "%s", s->vendor_raw[0] ? s->vendor_raw : "Generic");
+  snprintf(f->name, sizeof f->name, "%s", s->material);
+  f->color = s->color;
+}
+static void fw_watch(const state_t *st) {
+  for (int i = 0; i < PDS_TOOLS; i++)
+    if (st->slot[i].loaded && st->slot[i].type_raw[0]) fw_from_slot(&fw_seen[i], &st->slot[i]);
+}
+// PrintDock-Spule → Bezeichnungen, die der U1 kennt
+static void fw_from_pd(fw_fil_t *f, const pd_spool_t *p) {
+  memset(f, 0, sizeof *f);
+  f->set = true;
+  size_t bl = 0;
+  snprintf(f->type, sizeof f->type, "PLA");
+  for (int i = 0; fe_types[i]; i++) {
+    size_t l = strlen(fe_types[i]);
+    if (l > bl && !strncasecmp(p->material, fe_types[i], l)) bl = l, snprintf(f->type, sizeof f->type, "%s", fe_types[i]);
+  }
+  snprintf(f->vendor, sizeof f->vendor, "Generic");
+  for (int i = 0; fe_vendors[i]; i++)
+    if (!strncasecmp(p->brand, fe_vendors[i], strlen(fe_vendors[i]))) snprintf(f->vendor, sizeof f->vendor, "%s", fe_vendors[i]);
+  const char *subs[16];
+  int n = fe_subtypes(f->vendor, f->type, subs);
+  snprintf(f->sub, sizeof f->sub, "%s", subs[0]);
+  const char *rest = p->material + (bl < strlen(p->material) ? bl : 0);
+  while (*rest == ' ') rest++;
+  for (int i = 0; i < n; i++)
+    if (subs[i][0] && !strncasecmp(rest, subs[i], strlen(subs[i]) < 4 ? strlen(subs[i]) : 4)) snprintf(f->sub, sizeof f->sub, "%s", subs[i]);
+  snprintf(f->name, sizeof f->name, "%.31s %.31s", p->material, p->color_name);
+  snprintf(f->pd, sizeof f->pd, "%s", p->id);
+  f->color = p->color;
+}
+// Sorte am U1 eintragen; er wählt danach die Temperatur zum Laden
+static void fw_apply(void) {
+  if (!FW.neu.set) return;
+  state_lock();
+  slot_t s = g_state.slot[FW.tool];
+  state_unlock();
+  if (s.official) return; // kommt vom Tag der Spule, lässt sich nicht ändern
+  if (!strcmp(s.type_raw, FW.neu.type) && !strcmp(s.sub_raw, FW.neu.sub) && !strcmp(s.vendor_raw, FW.neu.vendor) && s.color == FW.neu.color) return;
+  mr_gcode("SET_PRINT_FILAMENT_CONFIG CONFIG_EXTRUDER=%d VENDOR=%s FILAMENT_TYPE=%s FILAMENT_SUBTYPE=%s FILAMENT_COLOR_RGBA=%06lXFF", FW.tool, FW.neu.vendor,
+           FW.neu.type, FW.neu.sub, (unsigned long)(FW.neu.color & 0xFFFFFF));
+}
+
+// ---- Bild: Spule → Einzug → Kopf, Punkte zeigen die Laufrichtung
+static void fw_dot_anim(void *o, int32_t v) { // v 0..1000 entlang des Wegs
+  int x, y;
+  if (v < 350) x = 66 + (104 - 66) * v / 350, y = 44;
+  else x = 124, y = 58 + (120 - 58) * (v - 350) / 650;
+  lv_obj_set_pos(o, x - 4, y - 4);
+}
+static lv_obj_t *fw_shape(lv_obj_t *p, int x, int y, int w, int h, int rad, uint32_t c, uint32_t border) {
+  lv_obj_t *o = box(p);
+  lv_obj_set_pos(o, x, y);
+  lv_obj_set_size(o, w, h);
+  lv_obj_set_style_radius(o, rad, 0);
+  lv_obj_set_style_bg_color(o, C(c), 0);
+  lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+  if (border) {
+    lv_obj_set_style_border_color(o, C(border), 0);
+    lv_obj_set_style_border_width(o, 2, 0);
+  }
+  return o;
+}
+static void fw_scene(lv_obj_t *parent, uint32_t color, bool spool, bool hot, int dir) {
+  lv_obj_t *s = card(parent);
+  lv_obj_set_size(s, 164, 202);
+  FW.dir = dir;
+  bool by_hand = FW.soft;
+  uint32_t line = 0x8A7D72;
+  if (spool) {
+    fw_shape(s, 8, 12, 64, 64, LV_RADIUS_CIRCLE, color, 0x5A4E46);
+    fw_shape(s, 28, 32, 24, 24, LV_RADIUS_CIRCLE, C_FLAECHE, 0x5A4E46);
+  } else {
+    lv_obj_t *e = fw_shape(s, 8, 12, 64, 64, LV_RADIUS_CIRCLE, C_WERKBANK, C_LINIE);
+    lv_obj_set_style_border_width(e, 3, 0);
+  }
+  char t[24];
+  snprintf(t, sizeof t, "%d", FW.tool + 1);
+  lv_obj_t *n = label(s, t, &kz_text_14b, C_TINTE);
+  lv_obj_set_width(n, 24);
+  lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(n, 28, 35);
+  fw_shape(s, 72, 43, 34, 3, 0, line, 0);
+  fw_shape(s, 121, 58, 6, 64, 0, C_WERKBANK, 0);
+  fw_shape(s, 123, 58, 3, 64, 0, line, 0);
+  FW.lamp = NULL;
+  if (!by_hand) {
+    fw_shape(s, 102, 28, 46, 32, 6, C_SPUR, 0x5A4E46);
+    FW.lamp = fw_shape(s, 134, 34, 9, 9, LV_RADIUS_CIRCLE, C_LINIE, 0x5A4E46);
+    lv_obj_set_style_border_width(FW.lamp, 1, 0);
+    lv_obj_set_pos(label(s, "Einzug", &kz_mono_10, C_GED), 104, 12);
+  } else {
+    lv_obj_set_pos(label(s, "Schlauch", &kz_mono_10, C_GED), 98, 26);
+    fw_shape(s, 105, 43, 21, 3, 0, line, 0);
+    fw_shape(s, 123, 43, 3, 18, 0, line, 0);
+  }
+  fw_shape(s, 98, 120, 52, 42, 7, C_FLAECHE, hot ? 0xC8452E : 0x5A4E46);
+  fw_shape(s, 117, 160, 14, 10, 2, hot ? 0xC8452E : 0x8A7D72, 0);
+  snprintf(t, sizeof t, "Kopf %d", FW.tool + 1);
+  lv_obj_t *kl = label(s, t, &kz_text_12b, C_TINTE);
+  lv_obj_set_width(kl, 52);
+  lv_obj_set_style_text_align(kl, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(kl, 98, 133);
+  lv_obj_set_pos(label(s, FW.tool < 2 ? "linke Seite" : "rechte Seite", &kz_mono_10, C_GED), 8, 84);
+  if (hot) lv_obj_set_pos(label(s, "heiß!", &kz_text_12b, 0xC8452E), 100, 174);
+  if (dir)
+    for (int i = 0; i < 3; i++) {
+      lv_obj_t *d = fw_shape(s, 0, 0, 9, 9, LV_RADIUS_CIRCLE, C_LAUCH, C_FLAECHE);
+      lv_obj_set_style_border_width(d, 1, 0);
+      lv_anim_t a;
+      lv_anim_init(&a);
+      lv_anim_set_var(&a, d);
+      lv_anim_set_exec_cb(&a, fw_dot_anim);
+      lv_anim_set_values(&a, dir > 0 ? 0 : 1000, dir > 0 ? 1000 : 0);
+      lv_anim_set_duration(&a, 1800);
+      lv_anim_set_delay(&a, (uint32_t)i * 600);
+      lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+      lv_anim_start(&a);
+      fw_dot_anim(d, dir > 0 ? i * 330 : 1000 - i * 330);
+    }
+}
+static lv_obj_t *fw_wrap(lv_obj_t *p, const char *t, const lv_font_t *f, uint32_t c) {
+  lv_obj_t *l = label(p, t, f, c);
+  lv_obj_set_width(l, lv_pct(100));
+  lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+  return l;
+}
+// Bild links, Überschrift, Anweisung und kleiner Hinweis rechts
+static lv_obj_t *fw_page(const char *head, const char *text, const char *hint, uint32_t color, bool spool, bool hot, int dir) {
+  lv_obj_t *r = row(OV.body, 14);
+  fw_scene(r, color, spool, hot, dir);
+  lv_obj_t *c = col(r, 8);
+  lv_obj_set_flex_grow(c, 1);
+  fw_wrap(c, head, &kz_disp_16, C_TINTE);
+  fw_wrap(c, text, &kz_text_14b, C_TINTE);
+  if (hint) fw_wrap(c, hint, &kz_text_12, C_GED);
+  FW.stat = fw_wrap(c, "", &kz_text_12b, C_LAUCH);
+  return c;
+}
+static lv_obj_t *fw_btn(const char *t, btn_kind_t k, lv_event_cb_t cb) {
+  lv_obj_t *b = button(OV.foot, t, k, cb, NULL);
+  lv_obj_set_flex_grow(b, 1);
+  return b;
+}
+
+// ---- Knöpfe
+static void fw_close_cb(lv_event_t *e) { ov_close(e); }
+static void fw_out_cb(lv_event_t *e) {
+  (void)e;
+  if (FW.soft) fw_cmd("AUTO_FEEDING EXTRUDER=%d UNLOAD=1 STAGE=prepare", FW.tool);
+  else fw_cmd("AUTO_FEEDING EXTRUDER=%d UNLOAD=1", FW.tool);
+  fw_go(FS_UNLOAD);
+}
+static void fw_softpull_cb(lv_event_t *e) {
+  (void)e;
+  FW.hot = false;
+  FW.emptied = true;
+  fw_cmd("AUTO_FEEDING EXTRUDER=%d UNLOAD=1 STAGE=doing", FW.tool);
+  fw_go(FS_UNLOAD);
+}
+static void fw_isout_cb(lv_event_t *e) {
+  (void)e;
+  fw_go(FW.resume ? FS_INSERT : FS_WHAT);
+}
+static void fw_insert(void) { // Auswahl steht: Einzug passend einstellen und zum Einstecken
+  state_lock();
+  feed_t f = g_state.feed[FW.tool];
+  state_unlock();
+  FW.soft = fw_type_soft(FW.neu.type) || !f.present;
+  if (!FW.soft) {
+    if (f.auto_off) mr_gcode("AUTO_FEEDING EXTRUDER=%d AUTO=1", FW.tool);
+    fw_go(FS_INSERT);
+    return;
+  }
+  if (f.present && !f.auto_off) mr_gcode("AUTO_FEEDING EXTRUDER=%d AUTO=0", FW.tool);
+  fw_apply();
+  fw_cmd("MANUAL_FEEDING EXTRUDER=%d STAGE=prepare", FW.tool);
+  fw_go(FS_SOFTPREP);
+}
+static void fw_same_cb(lv_event_t *e) {
+  (void)e;
+  FW.neu = FW.old;
+  FW.by_tag = false;
+  FW.pd_keep = true;
+  fw_insert();
+}
+static void fw_tag_cb(lv_event_t *e) {
+  (void)e;
+  memset(&FW.neu, 0, sizeof FW.neu);
+  FW.pd_keep = false;
+  FW.by_tag = true;
+  fw_insert();
+}
+static void fw_pd_cb(lv_event_t *e) {
+  int i = (int)(intptr_t)lv_event_get_user_data(e);
+  if (!SP || i >= SP->nspools) return;
+  fw_from_pd(&FW.neu, &SP->spools[i]);
+  FW.by_tag = false;
+  FW.pd_keep = false;
+  fw_insert();
+}
+static void fw_other_cb(lv_event_t *e) {
+  (void)e;
+  memset(&FW.neu, 0, sizeof FW.neu);
+  FW.pd_keep = FW.by_tag = false;
+  fw_go(FS_MAT);
+}
+static void fw_mat_cb(lv_event_t *e) {
+  snprintf(FW.neu.type, sizeof FW.neu.type, "%s", (const char *)lv_event_get_user_data(e));
+  snprintf(FW.neu.vendor, sizeof FW.neu.vendor, "Generic");
+  FW.neu.sub[0] = 0;
+  snprintf(FW.neu.name, sizeof FW.neu.name, "%s", FW.neu.type);
+  fw_go(FS_COLOR);
+}
+static void fw_load(void);
+static void fw_color_cb(lv_event_t *e) {
+  FW.neu.color = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
+  FW.neu.set = true;
+  state_lock();
+  bool in = !strcmp(g_state.feed[FW.tool].state, "preload_finish");
+  state_unlock();
+  if (in && !fw_type_soft(FW.neu.type)) fw_load(); // Tag war nicht lesbar, das Filament steckt schon
+  else fw_insert();
+}
+static void fw_back_cb(lv_event_t *e) {
+  (void)e;
+  state_lock();
+  bool in = g_state.feed[FW.tool].detected;
+  state_unlock();
+  fw_go(FW.step == FS_COLOR || in ? FS_MAT : FS_WHAT);
+}
+static void fw_softin_cb(lv_event_t *e) {
+  (void)e;
+  FW.hot = false;
+  fw_cmd("MANUAL_FEEDING EXTRUDER=%d STAGE=extrude\nMANUAL_FEEDING EXTRUDER=%d STAGE=flush", FW.tool, FW.tool);
+  fw_go(FS_LOAD);
+}
+static void fw_flush_cb(lv_event_t *e) {
+  (void)e;
+  fw_cmd("MANUAL_FEEDING EXTRUDER=%d STAGE=flush", FW.tool);
+  fw_go(FS_LOAD);
+}
+static void fw_flushed_cb(lv_event_t *e) {
+  (void)e;
+  FW.hot = false;
+  fw_cmd("MANUAL_FEEDING EXTRUDER=%d STAGE=finish", FW.tool);
+  fw_go(FS_FINISH);
+}
+static void fw_load(void) {
+  state_lock();
+  slot_t s = g_state.slot[FW.tool];
+  state_unlock();
+  if (s.official || (FW.by_tag && s.loaded)) { // was auf dem Tag steht, gilt
+    char pd[40];
+    snprintf(pd, sizeof pd, "%s", FW.neu.pd);
+    fw_from_slot(&FW.neu, &s);
+    snprintf(FW.neu.pd, sizeof FW.neu.pd, "%s", pd);
+  }
+  fw_apply();
+  fw_cmd("AUTO_FEEDING EXTRUDER=%d LOAD=1", FW.tool);
+  fw_go(FS_LOAD);
+}
+static void fw_empty_cb(lv_event_t *e) {
+  if (SP && SP->online && pd_spool_at(FW.tool) >= 0) {
+    char k[8];
+    snprintf(k, sizeof k, "T%d", FW.tool);
+    data_pd_assign(k, NULL);
+  }
+  ov_close(e);
+}
+static void fw_retry_cb(lv_event_t *e) {
+  if (FW.retry == FS_LOAD) fw_load();
+  else if (FW.retry == FS_OUT) fw_out_cb(e);
+  else if (FW.retry == FS_SOFTPREP) fw_insert();
+  else fw_go(FW.retry);
+}
+static void fw_resume_cb(lv_event_t *e) {
+  if (cur_exc.index == FW.tool && (cur_exc.id == 523 || cur_exc.id == 525)) exc_clear();
+  pz_resume();
+  ov_close(e);
+}
+static bool resume_old(int t) { return FW.resume && fw_seen[t].set; }
+static void fw_pick(int t) {
+  state_lock();
+  slot_t s = g_state.slot[t];
+  feed_t f = g_state.feed[t];
+  bool head = !g_state.runout[t], exist = g_state.slot[t].exist;
+  state_unlock();
+  FW.tool = t;
+  fw_from_slot(&FW.old, &s);
+  if (!FW.old.set && resume_old(t)) FW.old = fw_seen[t];
+  FW.soft = s.soft || !f.present;
+  if (FW.resume) {
+    FW.neu = FW.old;
+    fw_go(f.detected ? FS_PULL : FS_INSERT);
+  } else if (!exist) fw_go(FS_WHAT);
+  else if (!head && f.detected) fw_go(FS_PULL); // nur vorgeschoben, noch nicht im Kopf: lässt sich einfach herausziehen
+  else fw_go(FS_OUT);
+}
+static void fw_pick_cb(lv_event_t *e) { fw_pick((int)(intptr_t)lv_event_get_user_data(e)); }
+
+static const char *fw_error(int *retry) { // Fehler des Einzugs in Klartext, *retry: womit es weitergeht
+  state_lock();
+  feed_t f = g_state.feed[FW.tool];
+  state_unlock();
+  const char *x = f.err;
+  if (!strcmp(x, "residual_filament")) {
+    *retry = FS_OUT;
+    return "Im Kopf steckt noch ein Rest vom alten Filament. Der muss zuerst raus. Zieh das neue Filament wieder heraus und tippe auf „Weiter“.";
+  }
+  if (!strcmp(x, "no_filament")) {
+    *retry = FW.soft ? FS_SOFTPREP : FS_PULL;
+    return "Der Einzug findet das Filament nicht. Zieh es heraus, schneide das Ende gerade ab und stecke es noch einmal bis zum Anschlag hinein.";
+  }
+  if (!strcmp(x, "wheel_speed") || !strcmp(x, "motor_speed") || !strcmp(x, "timeout") || !strcmp(x, "distance") || !strcmp(x, "move_extrude"))
+    return "Das Filament kommt nicht durch. Schau nach, ob die Spule sich frei dreht und nichts verknotet ist. Hilft das nicht, ist vielleicht die Düse verstopft.";
+  if (!strcmp(x, "heat")) return "Die Düse ist nicht warm geworden. Drucker einmal aus- und einschalten.";
+  if (!strncmp(x, "move", 4)) return "Der Kopf konnte nicht fahren. Schau nach, ob etwas im Weg liegt.";
+  return "Das hat nicht geklappt. Versuch es noch einmal.";
+}
+
+static int fw_stage(int step) { // für „Schritt x von 4“; 0 = nicht zählen
+  switch (step) {
+    case FS_OUT: case FS_UNLOAD: case FS_SOFTPULL: case FS_PULL: return 1;
+    case FS_WHAT: case FS_MAT: case FS_COLOR: return 2;
+    case FS_INSERT: case FS_PRELOAD: case FS_SOFTPREP: case FS_SOFTIN: return 3;
+    case FS_LOAD: case FS_FLUSH: case FS_FINISH: return 4;
+  }
+  return 0;
+}
+static void fw_go(int step) {
+  FW.step = step;
+  FW.since = lv_tick_get();
+  FW.tag_wait = false;
+  FW.stat = FW.lamp = FW.next = NULL;
+  lv_obj_clean(OV.body);
+  lv_obj_clean(OV.foot);
+  lv_obj_scroll_to_y(OV.body, 0, LV_ANIM_OFF);
+  char t[320], h[64];
+  int st = fw_stage(step);
+  if (FW.resume) snprintf(h, sizeof h, "Kopf %d: neue Spule", FW.tool + 1);
+  else if (st) snprintf(h, sizeof h, "Spule wechseln · Schritt %d von 4", st);
+  else snprintf(h, sizeof h, "Spule wechseln");
+  lv_label_set_text(OV.title, h);
+  uint32_t oc = FW.old.set ? FW.old.color : C_SPUR, nc = FW.neu.set ? FW.neu.color : C_SPUR;
+  switch (step) {
+    case FS_PICK: {
+      fw_wrap(OV.body, "Welche Spule möchtest du wechseln?", &kz_disp_16, C_TINTE);
+      fw_wrap(OV.body, "1 und 2 sitzen links am Drucker, 3 und 4 rechts.", &kz_text_12, C_GED);
+      lv_obj_t *r = row(OV.body, 8);
+      state_t s;
+      state_lock();
+      memcpy(&s, &g_state, sizeof s);
+      state_unlock();
+      for (int i = 0; i < PDS_TOOLS; i++) {
+        const slot_t *sl = &s.slot[i];
+        bool full = sl->loaded && sl->exist;
+        lv_obj_t *k = card(r);
+        lv_obj_set_flex_grow(k, 1);
+        lv_obj_set_height(k, 138);
+        lv_obj_set_flex_flow(k, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(k, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_row(k, 6, 0);
+        lv_obj_add_flag(k, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_style(k, &st_btn_pr, LV_STATE_PRESSED);
+        lv_obj_add_event_cb(k, fw_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_t *sp = box(k);
+        lv_obj_set_size(sp, 66, 66);
+        lv_obj_set_style_radius(sp, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(sp, C(full ? sl->color : C_WERKBANK), 0);
+        lv_obj_set_style_bg_opa(sp, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(sp, C(full ? 0x5A4E46 : C_LINIE), 0);
+        lv_obj_set_style_border_width(sp, 2, 0);
+        lv_obj_t *in = fw_shape(sp, 0, 0, 28, 28, LV_RADIUS_CIRCLE, C_FLAECHE, full ? 0x5A4E46 : C_LINIE);
+        lv_obj_center(in);
+        snprintf(t, sizeof t, "%d", i + 1);
+        lv_obj_center(label(in, t, &kz_text_14b, C_TINTE));
+        lv_obj_t *l = label(k, full ? sl->material : "leer", &kz_text_12b, full ? C_TINTE : C_GED);
+        lv_obj_set_width(l, lv_pct(100));
+        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+      }
+      fw_btn("Abbrechen", B_NORMAL, fw_close_cb);
+      break;
+    }
+    case FS_OUT:
+      fw_page("Altes Filament raus", "Der Drucker heizt die Düse und schiebt das alte Filament heraus. Das dauert etwa ein bis zwei Minuten.",
+              "Hände aus dem Drucker und Tür zu, der Kopf bewegt sich.", oc, true, false, 0);
+      fw_btn("Abbrechen", B_NORMAL, fw_close_cb);
+      fw_btn("Los geht's", B_GO, fw_out_cb);
+      break;
+    case FS_UNLOAD:
+      fw_page("Bitte warten", "Das alte Filament kommt raus. Du musst gerade nichts tun.", NULL, oc, true, true, -1);
+      break;
+    case FS_SOFTPULL:
+      fw_page("Jetzt leicht ziehen", "Das Filament ist weich, der Drucker braucht deine Hilfe: Tippe auf „Ich ziehe“ und zieh es dabei langsam aus dem Schlauch.",
+              "Nicht an die Düse fassen, sie ist heiß.", oc, true, true, -1);
+      fw_btn("Ich ziehe", B_GO, fw_softpull_cb);
+      break;
+    case FS_PULL:
+      if (FW.soft) {
+        fw_page("Alte Spule abnehmen", "Zieh das Filament ganz aus dem Schlauch und nimm die Spule ab.", "Das Ende gleich an der Spule festklemmen, sonst verknotet es sich.", oc, true, false, -1);
+        fw_btn("Ist draußen", B_GO, fw_isout_cb);
+      } else {
+        fw_page("Alte Spule abnehmen", "Dreh die Spule zurück, bis das Filament ganz aus dem Einzug ist. Dann nimm sie ab.",
+                "Das Ende gleich an der Spule festklemmen, sonst verknotet es sich. Hier geht es von selbst weiter.", oc, true, false, -1);
+        fw_btn("Abbrechen", B_NORMAL, fw_close_cb);
+      }
+      break;
+    case FS_WHAT: {
+      snprintf(t, sizeof t, "Häng die neue Spule auf Halter %d. Was ist drauf?", FW.tool + 1);
+      fw_wrap(OV.body, t, &kz_disp_16, C_TINTE);
+      lv_obj_t *it;
+      if (FW.old.set) {
+        snprintf(t, sizeof t, "wieder %s", FW.old.name);
+        it = list_item(OV.body, NULL, ICON_SPOOL, "Das Gleiche wie vorher", t, "", C_GED, fw_same_cb, NULL);
+        lv_obj_set_style_bg_color(lv_obj_get_child(it, 0), C(FW.old.color), 0);
+        lv_obj_clean(lv_obj_get_child(it, 0));
+      }
+      list_item(OV.body, NULL, ICON_OK, "Original-Spule von Snapmaker", "erkennt der Drucker selbst", "", C_GED, fw_tag_cb, NULL);
+      list_item(OV.body, NULL, ICON_EDIT, "Etwas anderes", "Material und Farbe selbst antippen", "", C_GED, fw_other_cb, NULL);
+      if (SP && SP->online && SP->nspools) {
+        overline(OV.body, "// spulen aus printdock");
+        for (int i = 0; i < SP->nspools; i++) {
+          const pd_spool_t *p = &SP->spools[i];
+          char a[96], c[120];
+          snprintf(a, sizeof a, "%s%s%s", p->material, p->color_name[0] ? " " : "", p->color_name);
+          snprintf(c, sizeof c, "%s%s%d g übrig", p->brand, p->brand[0] ? " · " : "", p->remaining);
+          it = list_item(OV.body, NULL, ICON_SPOOL, a, c, p->nr, C_GED, fw_pd_cb, (void *)(intptr_t)i);
+          lv_obj_set_style_bg_color(lv_obj_get_child(it, 0), C(p->color), 0);
+          lv_obj_clean(lv_obj_get_child(it, 0));
+        }
+      }
+      fw_btn("Halter leer lassen", B_NORMAL, fw_empty_cb);
+      break;
+    }
+    case FS_MAT: {
+      fw_wrap(OV.body, "Welches Material steht auf der Spule?", &kz_disp_16, C_TINTE);
+      lv_obj_t *g = row(OV.body, 8);
+      lv_obj_set_flex_flow(g, LV_FLEX_FLOW_ROW_WRAP);
+      lv_obj_set_style_pad_row(g, 8, 0);
+      for (int i = 0; fe_types[i]; i++) {
+        lv_obj_t *b = button(g, fe_types[i], B_NORMAL, fw_mat_cb, (void *)fe_types[i]);
+        lv_obj_set_size(b, 108, 44);
+      }
+      fw_btn("Zurück", B_NORMAL, fw_back_cb);
+      break;
+    }
+    case FS_COLOR: {
+      fw_wrap(OV.body, "Welche Farbe kommt am ehesten hin?", &kz_disp_16, C_TINTE);
+      lv_obj_t *g = row(OV.body, 8);
+      lv_obj_set_flex_flow(g, LV_FLEX_FLOW_ROW_WRAP);
+      lv_obj_set_style_pad_row(g, 8, 0);
+      for (int i = 0; i < 16; i++) {
+        lv_obj_t *b = fw_shape(g, 0, 0, 49, 62, 10, fe_colors[i], C_LINIE);
+        lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(b, fw_color_cb, LV_EVENT_CLICKED, (void *)(uintptr_t)fe_colors[i]);
+      }
+      fw_btn("Zurück", B_NORMAL, fw_back_cb);
+      break;
+    }
+    case FS_INSERT:
+      if (FW.resume) snprintf(t, sizeof t, "Häng eine neue Spule %s auf Halter %d und schieb das Ende in den Einzug, bis er es greift.", FW.old.set ? FW.old.name : "mit demselben Filament", FW.tool + 1);
+      else snprintf(t, sizeof t, "Schieb das Ende in den Einzug von Halter %d, bis er es greift und von selbst zieht.", FW.tool + 1);
+      fw_page("Neues Filament einstecken", t, FW.resume ? "Gleiches Material und gleiche Farbe wie vorher. Schneid das Ende vorher gerade ab." : "Schneid das Ende vorher gerade ab. Hier geht es von selbst weiter.", nc, true, false, 1);
+      fw_btn("Abbrechen", B_NORMAL, fw_close_cb);
+      break;
+    case FS_PRELOAD:
+      fw_page("Super, es zieht", "Loslassen genügt. Der Drucker holt das Filament bis zum Kopf.", "Achte nur darauf, dass die Spule sich frei dreht.", nc, true, false, 1);
+      break;
+    case FS_SOFTPREP:
+      fw_page("Bitte warten", "Der Kopf fährt an seinen Platz.", NULL, nc, true, false, 0);
+      break;
+    case FS_SOFTIN:
+      fw_page("Von Hand einschieben", "Zieh am Einzug den Schlauch ab und schieb das Filament direkt in den Schlauch, bis es am Kopf ansteht.",
+              "Weiches Filament bleibt im Einzug stecken, darum geht es hier von Hand.", nc, true, false, 1);
+      fw_btn("Abbrechen", B_NORMAL, fw_close_cb);
+      fw_btn("Steckt drin", B_GO, fw_softin_cb);
+      break;
+    case FS_LOAD:
+      fw_page("Bitte warten", "Die Düse wird heiß und das neue Filament läuft hinein. Du musst gerade nichts tun.", "Hände aus dem Drucker und Tür zu.", nc, true, true, 1);
+      break;
+    case FS_FLUSH:
+      fw_page("Kommt die richtige Farbe?", "Unten aus der Düse soll jetzt nur noch das neue Filament kommen.", "Nicht an die Düse fassen, sie ist heiß.", nc, true, true, 1);
+      fw_btn("Noch einmal spülen", B_NORMAL, fw_flush_cb);
+      fw_btn("Ja, passt", B_GO, fw_flushed_cb);
+      break;
+    case FS_FINISH:
+      fw_page("Gleich fertig", "Die Düse kühlt wieder ab.", NULL, nc, true, false, 0);
+      break;
+    case FS_RESUME:
+      fw_page("Es kann weitergehen", "Das neue Filament ist da. Der Druck läuft genau an der Stelle weiter.", "Klebt noch ein Faden an der Düse, erst wegnehmen. Vorsicht, heiß.", nc, true, true, 0);
+      fw_btn("Weiter drucken", B_GO, fw_resume_cb);
+      break;
+    case FS_DONE: {
+      lv_obj_t *c = fw_page("Fertig!", "", NULL, nc, true, false, 0);
+      snprintf(t, sizeof t, "Kopf %d druckt jetzt mit %s.", FW.tool + 1, FW.neu.name[0] ? FW.neu.name : "dem neuen Filament");
+      lv_label_set_text(lv_obj_get_child(c, 1), t);
+      fw_btn("Noch eine wechseln", B_NORMAL, fw_again_cb);
+      fw_btn("Fertig", B_GO, fw_close_cb);
+      break;
+    }
+    case FS_FAIL:
+      break;
+  }
+}
+static void fw_fail(int retry) {
+  FW.retry = retry;
+  const char *why = fw_error(&FW.retry);
+  char msg[320];
+  snprintf(msg, sizeof msg, "%s", why);
+  FW.hot = false;
+  fw_go(FS_FAIL);
+  fw_page("Da hakt es", msg, NULL, FW.neu.set ? FW.neu.color : FW.old.set ? FW.old.color : C_SPUR, true, false, 0);
+  fw_btn("Aufhören", B_NORMAL, fw_close_cb);
+  fw_btn(FW.retry == FS_OUT ? "Weiter" : "Noch einmal", B_GO, fw_retry_cb);
+}
+static void fw_done(void) {
+  fw_apply(); // falls der U1 die Angaben unterwegs zurückgesetzt hat
+  if (SP && SP->online && !FW.pd_keep) {
+    char k[8];
+    snprintf(k, sizeof k, "T%d", FW.tool);
+    if (FW.neu.pd[0]) data_pd_assign(k, FW.neu.pd);
+    else if (pd_spool_at(FW.tool) >= 0) data_pd_assign(k, NULL); // die alte Spule hängt nicht mehr dran
+  }
+  fw_go(FS_DONE);
+}
+static bool fw_working(void) { // Display wach halten
+  if (!FW.on || !OV.root || OV.kind != 14) return false;
+  return FW.step != FS_PICK && FW.step != FS_DONE && lv_tick_elaps(FW.since) < 1200000;
+}
+static void fw_tick(lv_timer_t *tm) {
+  if (!OV.root || OV.kind != 14) { // Fenster zu
+    if (FW.hot) mr_gcode(FW.step == FS_SOFTPULL ? "AUTO_FEEDING EXTRUDER=%d UNLOAD=1 STAGE=cancel" : "MANUAL_FEEDING EXTRUDER=%d STAGE=cancel", FW.tool);
+    FW.on = FW.hot = false;
+    FW.timer = NULL;
+    lv_timer_delete(tm);
+    return;
+  }
+  state_lock();
+  feed_t f = g_state.feed[FW.tool];
+  heater_t x = g_state.ext[FW.tool];
+  uint32_t seq = g_state.done_seq;
+  bool mine = seq != FW.seq && g_state.done_tag == TAG_FW, ok = g_state.done_ok;
+  state_unlock();
+  if (FW.lamp) lv_obj_set_style_bg_color(FW.lamp, C(strstr(f.state, "fail") ? 0xE53935 : f.detected ? 0xFFFFFF : C_LINIE), 0);
+  if (FW.stat && (FW.step == FS_UNLOAD || FW.step == FS_LOAD)) {
+    char t[64] = "";
+    if (strstr(f.state, "homing") || strstr(f.state, "picking") || strstr(f.state, "prepare")) snprintf(t, sizeof t, "Der Kopf wird geholt …");
+    else if (x.target > 0 && x.temp < x.target - 4) snprintf(t, sizeof t, "Düse heizt: %.0f von %.0f °C", x.temp, x.target);
+    else if (strstr(f.state, "flush")) snprintf(t, sizeof t, "Neue Farbe wird durchgespült …");
+    else snprintf(t, sizeof t, FW.step == FS_LOAD ? "Filament läuft …" : "Filament kommt raus …");
+    lv_label_set_text(FW.stat, t);
+  }
+  uint32_t el = lv_tick_elaps(FW.since);
+  if (mine) FW.seq = seq;
+  switch (FW.step) {
+    case FS_UNLOAD:
+      if (!mine) break;
+      if (!ok) fw_fail(FS_OUT);
+      else if (FW.soft && !FW.emptied) FW.hot = true, fw_go(FS_SOFTPULL);
+      else fw_go(FS_PULL);
+      break;
+    case FS_PULL:
+      if (!FW.soft && !f.detected && el > 800) fw_go(FW.resume ? FS_INSERT : FS_WHAT);
+      break;
+    case FS_INSERT:
+      if (f.detected && el > 800) fw_go(FS_PRELOAD);
+      break;
+    case FS_PRELOAD:
+      if (!strcmp(f.state, "preload_finish") || !strcmp(f.state, "load_finish")) {
+        if (FW.by_tag) { // der Tag wird während des Einziehens gelesen; etwas Zeit lassen
+          state_lock();
+          bool known = g_state.slot[FW.tool].loaded && g_state.slot[FW.tool].type_raw[0];
+          state_unlock();
+          if (!known) {
+            if (!FW.tag_wait) FW.tag_wait = true, FW.tag_since = lv_tick_get();
+            if (lv_tick_elaps(FW.tag_since) < 8000) break;
+            FW.by_tag = false;
+            toast("Die Spule hat keinen lesbaren Tag, bitte selbst auswählen");
+            snprintf(FW.neu.vendor, sizeof FW.neu.vendor, "Generic");
+            fw_go(FS_MAT);
+            break;
+          }
+        }
+        if (FW.resume) {
+          fw_apply(); // gleiche Sorte wieder eintragen, sonst lädt der U1 mit Standardtemperatur
+          fw_go(FS_RESUME);
+        } else fw_load();
+      } else if (!strcmp(f.state, "preload_fail") && el > 1500) fw_fail(FS_PULL);
+      else if (!f.detected && el > 3000) fw_go(FS_INSERT);
+      else if (el > 90000) fw_fail(FS_PULL);
+      break;
+    case FS_SOFTPREP:
+      if (!mine) break;
+      if (!ok) fw_fail(FS_SOFTPREP);
+      else FW.hot = true, fw_go(FS_SOFTIN);
+      break;
+    case FS_LOAD:
+      if (!mine) break;
+      if (!ok) fw_fail(FW.soft ? FS_SOFTPREP : FS_LOAD);
+      else if (FW.soft) FW.hot = true, fw_go(FS_FLUSH);
+      else fw_done();
+      break;
+    case FS_FINISH:
+      if (mine) fw_done();
+      break;
+  }
+  if (FW.hot && el > 600000) ov_close(NULL); // niemand da: Düse nicht ewig heiß lassen
+}
+static void fw_start(int tool, bool resume) {
+  if (!resume) {
+    if (busy_now()) return;
+    state_lock();
+    bool idle = g_state.klippy == KLIPPY_READY && (!g_state.main_state[0] || !strcmp(g_state.main_state, "IDLE"));
+    state_unlock();
+    if (!idle || M.running) {
+      toast("Der Drucker ist gerade beschäftigt");
+      return;
+    }
+  }
+  lv_timer_t *old = FW.timer;
+  memset(&FW, 0, sizeof FW);
+  FW.on = true;
+  FW.resume = resume;
+  FW.timer = old ? old : lv_timer_create(fw_tick, 250, NULL);
+  ov_open(14, "Spule wechseln", true);
+  if (tool >= 0) fw_pick(tool);
+  else fw_go(FS_PICK);
+}
+static void fw_again_cb(lv_event_t *e) {
+  (void)e;
+  fw_start(-1, false);
+}
+static void fw_open_cb(lv_event_t *e) {
+  (void)e;
+  fw_start(-1, false);
+}
+static int fw_runout_tool;
+static void fw_runout_do(void) { fw_start(fw_runout_tool, true); }
+// Spule im Druck leer: kann der Assistent helfen? (Einzug vorhanden und an)
+static bool fw_can_refill(const state_t *st, int t) {
+  return t >= 0 && t < PDS_TOOLS && st->job == JOB_PAUSED && st->runout[t] && st->feed[t].present && !st->feed[t].auto_off && !st->slot[t].soft;
+}
+
 static void u1_messages(const state_t *st) {
   // erledigte Meldungen vergessen, damit sie beim nächsten Mal wieder erscheinen
   for (int i = 0; i < exc_seen_n;) {
@@ -3852,8 +4623,23 @@ static void u1_messages(const state_t *st) {
       exc_clear();
       continue;
     }
+    // Der Assistent zeigt Fehler des Einzugs selbst, verständlicher
+    if (FW.on && !FW.resume && (st->exc[k].id == 525 || st->exc[k].id == 523)) {
+      if (exc_seen_n < 8) exc_seen[exc_seen_n++] = st->exc[k];
+      cur_exc = st->exc[k];
+      exc_clear();
+      continue;
+    }
     if (exc_seen_n < 8) exc_seen[exc_seen_n++] = st->exc[k];
     cur_exc = st->exc[k];
+    if (cur_exc.id == 523 && cur_exc.code == 0 && fw_can_refill(st, cur_exc.index)) { // Spule leer
+      fw_runout_tool = cur_exc.index;
+      char w[200];
+      snprintf(w, sizeof w, "Die Spule an Kopf %d ist leer. Der Druck wartet, bis eine neue drin ist.", fw_runout_tool + 1);
+      alarm_show(false, "Spule leer", w);
+      confirm_ex("Spule leer", w, "Neue Spule einlegen", B_GO, fw_runout_do, "Später", NULL);
+      return;
+    }
     char t[260];
     snprintf(t, sizeof t, "%s\n\nCode %04d-%04d-%04d", cur_exc.msg[0] ? cur_exc.msg : "Ohne Beschreibung", cur_exc.id, cur_exc.index, cur_exc.code);
     if (cur_exc.level > 1) alarm_show(true, "Der U1 meldet ein Problem", cur_exc.msg[0] ? cur_exc.msg : "Ohne Beschreibung");
@@ -3997,6 +4783,13 @@ static void pause_check(const state_t *st) {
   }
   PZ.phase = 2;
   alarm_show(false, "Druck pausiert", pause_reason);
+  for (int i = 0; i < PDS_TOOLS; i++) {
+    int k = (t < 0 ? 0 : t) + i; // zuerst der aktive Kopf
+    if (!fw_can_refill(st, k % PDS_TOOLS)) continue;
+    fw_runout_tool = k % PDS_TOOLS;
+    confirm_ex("Druck pausiert", pause_reason, "Neue Spule einlegen", B_GO, fw_runout_do, "Schließen", NULL);
+    return;
+  }
   confirm_ex("Druck pausiert", pause_reason, "Fortsetzen", B_GO, pz_resume, "Schließen", NULL);
 }
 
@@ -4159,6 +4952,7 @@ void ui_update(bool force) {
   if (status_box) update_status_box(&st);
 
   take_data();
+  fw_watch(&st);
   halt_check(&st);
   print_end_check(&st);
   pause_check(&st);
@@ -4340,7 +5134,7 @@ void ui_sleep_tick(void) {
     last_bl_write = lv_tick_get();
   }
   if (alarm) return;
-  if (M.wait || sc_running()) return; // wartet auf den Menschen: Display anlassen
+  if (M.wait || sc_running() || fw_working()) return; // wartet auf den Menschen: Display anlassen
   uint32_t idle = lv_display_get_inactive_time(NULL);
   if (night_now() && idle > 60000u) return rest_enter(3);
   if (g_cfg.sleep_min <= 0 || idle < (uint32_t)g_cfg.sleep_min * 60000u) return;
@@ -4534,7 +5328,36 @@ void ui_debug_open(int what) {
     for (int i = 0; i < 4; i++) usleep(60000), lv_timer_handler();
   } else if (what == 29) alarm_show(false, "Druck pausiert", "Am Kopf T1 kommt kein Filament mehr an – leer oder gerissen. Filament prüfen, neu einlegen und dann fortsetzen.");
   else if (what == 31) alarm_show(true, "Drucker angehalten", "MCU 'mcu' shutdown: Timer too close");
-  else if (what == 30) {
+  else if (what >= 40 && what <= 53) { // Assistent Spule wechseln: ein Schritt je Bild
+    static const int step[14] = { FS_PICK, FS_OUT, FS_UNLOAD, FS_PULL, FS_WHAT, FS_MAT, FS_COLOR, FS_INSERT, FS_LOAD, FS_DONE, FS_FAIL, FS_SOFTIN, FS_RESUME, FS_FLUSH };
+    state_lock();
+    g_state.job = JOB_IDLE;
+    snprintf(g_state.main_state, sizeof g_state.main_state, "IDLE");
+    slot_t s0 = g_state.slot[0];
+    snprintf(g_state.feed[0].state, sizeof g_state.feed[0].state, "%s", what == 42 ? "unload_heating" : what == 48 ? "load_heating" : "");
+    g_state.ext[0] = (heater_t){ 164, what == 42 || what == 48 ? 230 : 0, true };
+    state_unlock();
+    fw_start(-1, false);
+    fw_from_slot(&FW.old, &s0);
+    if (what >= 47) {
+      FW.neu = (fw_fil_t){ .set = true, .type = "PETG", .vendor = "Generic", .name = "PETG Blau", .color = 0x1E88E5 };
+      if (what == 51 || what == 53) FW.soft = true, snprintf(FW.neu.name, sizeof FW.neu.name, "TPU Blau"), snprintf(FW.neu.type, sizeof FW.neu.type, "TPU");
+    }
+    int go = step[what - 40];
+    if (go == FS_FAIL) {
+      state_lock();
+      snprintf(g_state.feed[0].err, sizeof g_state.feed[0].err, "wheel_speed");
+      state_unlock();
+      fw_fail(FS_LOAD);
+    } else if (go != FS_PICK) {
+      FW.resume = go == FS_RESUME;
+      fw_go(go);
+    }
+    if (what == 42 || what == 48) lv_timer_ready(FW.timer), lv_timer_handler();
+    state_lock();
+    g_state.slot[0] = s0;
+    state_unlock();
+  } else if (what == 30) {
     do_screws();
   } else if (what == 21) { // KI-Überwachung in den Einstellungen
     state_lock();
@@ -4608,4 +5431,44 @@ int ui_flow_step(bool abort_second) {
   if (ov && !lv_obj_has_state(SC.next, LV_STATE_DISABLED) && !strcmp(lv_label_get_text(SC.big), "passt")) sc_next_cb(NULL);
   if (abort_second && ov && strstr(lv_label_get_text(SC.head), "hinten rechts") && !SC.abort) sc_abort_do();
   return 2;
+}
+
+// Assistent „Spule wechseln“ gegen den Schein-U1 durchspielen; how: 0 normal, 1 TPU, 2 im Druck. Rückgabe 4 = fertig
+int ui_spool_step(int how) {
+  static int last = -1;
+  static uint32_t t0;
+  if (!FW.on) {
+    if (last >= 0) return 4;
+    if (how == 2) {
+      if (!dlg) return 1;
+      printf("DIALOG %s\n", lv_label_get_text(lv_obj_get_child(lv_obj_get_child(dlg, 0), 0)));
+      alarm_close();
+      dlg_ok(NULL);
+    } else fw_start(0, false);
+    return 1;
+  }
+  if (!OV.root) return 1; // Fenster ist zu, der Zeitgeber räumt gleich auf
+  if (FW.step != last) {
+    lv_obj_t *r = lv_obj_get_child(OV.body, 0);
+    printf("SCHRITT %2d %s | %s\n", FW.step, lv_label_get_text(OV.title),
+           lv_obj_check_type(r, &lv_label_class) ? lv_label_get_text(r) : lv_label_get_text(lv_obj_get_child(lv_obj_get_child(r, 1), 0)));
+    last = FW.step;
+    t0 = lv_tick_get();
+    return 1;
+  }
+  if (lv_tick_elaps(t0) < 500) return 1; // dem Menschen etwas Zeit lassen
+  switch (FW.step) {
+    case FS_WHAT: how == 3 ? fw_tag_cb(NULL) : fw_other_cb(NULL); break;
+    case FS_MAT: snprintf(FW.neu.vendor, 32, "Generic"), snprintf(FW.neu.type, 16, "%s", how == 1 ? "TPU" : "PETG"), snprintf(FW.neu.name, 64, "%s", FW.neu.type), fw_go(FS_COLOR); break;
+    case FS_COLOR: FW.neu.color = 0x1E88E5; FW.neu.set = true; fw_insert(); break;
+    case FS_OUT: case FS_SOFTPULL: case FS_SOFTIN: case FS_FLUSH: case FS_FAIL: case FS_RESUME: {
+      lv_obj_t *b = lv_obj_get_child(OV.foot, -1);
+      printf("  Knopf: %s\n", lv_label_get_text(lv_obj_get_child(b, 0)));
+      lv_obj_send_event(b, LV_EVENT_CLICKED, NULL);
+      break;
+    }
+    case FS_PULL: if (FW.soft) fw_isout_cb(NULL); break;
+    case FS_DONE: return 4;
+  }
+  return 1;
 }

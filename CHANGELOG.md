@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0
+- **Spule wechseln, Schritt für Schritt:** neuer Assistent auf der Filament-Seite mit Bild und kurzen Sätzen: altes Filament raus, Spule abnehmen, neue Sorte antippen, einstecken, laden. Springt von selbst weiter, wenn das Filament draußen oder eingesteckt ist. Original-Spulen erkennt der U1 am Tag, PrintDock-Spulen werden gleich zugeordnet. TPU mit eigenem Ablauf von Hand.
+- **Spule im Druck leer:** Der Dialog bietet „Neue Spule einlegen“ an und führt bis zum Weiterdrucken. Die Sorte wird dabei wieder eingetragen, weil der U1 sie vergisst.
+- Fehler beim Laden stehen in verständlichen Worten da, mit dem passenden nächsten Schritt.
+- **Reicht die Spule?** „Druck vorbereiten“ vergleicht den Bedarf je Kopf mit dem Rest auf der Spule (PrintDock oder Tag) und sagt, welcher Kopf einspringt oder warum keiner.
+- Filament-Seite aufgeräumt: „Spule wechseln“, „Sorte ändern“, einzelne Schritte unter „Mehr“.
+
 ## 0.9.0
 - **Schichten ansehen:** Draufsicht jeder Schicht mit Schieberegler, in den Farben aus dem Slicer. Als Vorschau bei jeder Datei („Schichten“) und im laufenden Druck. „Hier pausieren“ setzt die Pause direkt vor die gezeigte Schicht. Antippen vergrößert vierfach.
 - **Live-Ansicht:** im laufenden Druck zeichnet das Display mit, was die Düse gerade druckt; was in der Schicht noch kommt, ist blass. Zu öffnen über das Farbfeld auf der Druck-Seite oder unter „Anpassen“.

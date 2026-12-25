@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define PDS_VERSION "0.9.0"
+#define PDS_VERSION "0.10.0"
 #define PDS_TOOLS 4
 
 typedef enum { KLIPPY_UNKNOWN, KLIPPY_READY, KLIPPY_STARTUP, KLIPPY_SHUTDOWN, KLIPPY_ERROR, KLIPPY_OFFLINE } klippy_t;
@@ -23,6 +23,8 @@ typedef struct {
   bool has_color;
   int weight_g;           // Rest laut Tag (<0 = unbekannt)
   bool from_tag;          // Daten kommen vom RFID-Tag
+  bool soft;              // weiches Filament (TPU): nicht durch den Einzug
+  bool exist;             // laut U1 steckt Filament (Kopf oder Einzug)
   bool official;          // Original-Spule (Snapmaker-Tag): am Drucker nicht änderbar
   char type_raw[16];      // so wie der U1 es speichert (für den Editor)
   char sub_raw[24];
@@ -43,7 +45,9 @@ typedef struct {
 typedef struct {
   bool present;           // Einzugsmodul vorhanden
   bool detected;          // Filament steckt im Einzug
+  bool auto_off;          // automatisches Laden für diesen Kopf ausgeschaltet
   char state[28];         // z. B. "load_feeding", "unload_finish"
+  char err[20];           // letzter Fehler: ok, no_filament, residual_filament, wheel_speed …
 } feed_t;
 
 // Meldung des U1 (exception_manager), z. B. Filament leer, Spule verheddert
@@ -71,6 +75,7 @@ typedef struct {
   char message[96];
 
   heater_t ext[PDS_TOOLS];
+  float nozzle[PDS_TOOLS]; // Düsendurchmesser, 0 = unbekannt
   heater_t bed;
   int active_tool;         // -1 unbekannt
   bool homed_xyz;

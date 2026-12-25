@@ -12,4 +12,5 @@ int ui_exit_request(void);    // != 0: Programm soll mit diesem Code enden
 void ui_sleep_tick(void);     // Ruhe: dimmen, Bildschirmschoner, nachts aus
 void ui_wake(void);
 void ui_debug_open(int what); // Simulator: 0 Verbindungen, 1 Filament-Editor, 2 schließen, 3 Anpassen, 4 Datei, 5 Spule, 10–12 Reiter
+int ui_spool_step(int how);
 int ui_flow_step(bool abort_second); // nur für den Ablauf-Test; 4 = zu Ende

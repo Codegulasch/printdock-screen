@@ -101,7 +101,7 @@ static void sim_state(int variant) {
     memset(s, 0, sizeof *s);
     s->weight_g = sl[i].w;
     if (!sl[i].m) continue;
-    s->loaded = true;
+    s->loaded = s->exist = true;
     snprintf(s->material, sizeof s->material, "%s", sl[i].m);
     snprintf(s->vendor, sizeof s->vendor, "%s", sl[i].v);
     s->color = sl[i].c;
@@ -250,6 +250,14 @@ static int run_flow(const char *url) {
   ui_create();
   mr_start(url, "");
   for (int i = 0; i < 40; i++) pump(50), ui_update(false);
+  if (getenv("PDS_SPOOL")) { // Assistent „Spule wechseln“
+    int how = atoi(getenv("PDS_SPOOL")), r = 0;
+    for (int i = 0; i < 1600 && r != 4; i++) pump(50), ui_update(false), r = ui_spool_step(how);
+    puts(r == 4 ? "FERTIG" : "HÄNGT");
+    for (int i = 0; i < 20; i++) pump(50);
+    mr_stop();
+    return r != 4;
+  }
   ui_show(PAGE_MAINT);
   ui_debug_open(30);
   for (int i = 0, last = 0; i < 1600 && last != 4; i++) { // bis 80 s
@@ -314,6 +322,20 @@ static int run_sim(const char *dir) {
     { PAGE_START, 23, "74-pause-planen", 0 }, { PAGE_START, 24, "75-geplante-pause", 0 },
     { PAGE_START, 25, "76-schichten-live", 0 }, { PAGE_START, 26, "77-schichten-lupe", 0 }, { PAGE_JOBS, 27, "78-schichten-vorschau", 1 },
     { PAGE_MAINT, 28, "79-bettkarte", 1 }, { PAGE_START, 29, "80-alarm-pause", 0 }, { PAGE_START, 31, "81-alarm-stoerung", 0 },
+    { PAGE_FILAMENT, 40, "82-spule-1-welche", 1 },
+    { PAGE_FILAMENT, 41, "83-spule-2-raus", 1 },
+    { PAGE_FILAMENT, 42, "84-spule-3-heizt", 1 },
+    { PAGE_FILAMENT, 43, "85-spule-4-abnehmen", 1 },
+    { PAGE_FILAMENT, 44, "86-spule-5-was", 1 },
+    { PAGE_FILAMENT, 45, "87-spule-material", 1 },
+    { PAGE_FILAMENT, 46, "88-spule-farbe", 1 },
+    { PAGE_FILAMENT, 47, "89-spule-6-einstecken", 1 },
+    { PAGE_FILAMENT, 48, "90-spule-7-laden", 1 },
+    { PAGE_FILAMENT, 49, "91-spule-8-fertig", 1 },
+    { PAGE_FILAMENT, 50, "92-spule-hakt", 1 },
+    { PAGE_FILAMENT, 51, "93-spule-tpu", 1 },
+    { PAGE_FILAMENT, 52, "94-spule-weiterdrucken", 1 },
+    { PAGE_FILAMENT, 53, "95-spule-spuelen", 1 },
   };
   for (unsigned i = 0; i < sizeof shots / sizeof *shots; i++) {
     sim_state(shots[i].variant);
