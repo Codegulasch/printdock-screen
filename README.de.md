@@ -84,6 +84,7 @@ Was die Installation macht:
 | `display` | `auto` | `drm`, `fb` oder `auto` (erst DRM, dann Framebuffer) |
 | `rotation` | `0` | Drehung des Bildes: 0, 90, 180, 270 |
 | `brightness`, `sleep_min` | `200`, `10` | Helligkeit (10–255), Display aus nach Minuten (0 = nie) |
+| `accent` | `#2F7D45` | Akzentfarbe, auch am Display unter Einstellungen wählbar |
 | `light_on`, `light_off` | `SET_LED LED=cavity_led WHITE=1` / `…=0` | G-Code für das Bauraumlicht |
 | `preheat_pla`, `preheat_petg` | `[210,60]`, `[240,70]` | Düse und Bett beim Vorheizen |
 | `printdock_url`, `printdock_key`, `printdock_printer` | leer | PrintDock fest eintragen (sonst über „Koppeln“ in PrintDock) |
