@@ -107,6 +107,7 @@ typedef struct {
   bool has_color;
   float grams;            // < 0 = unbekannt
   int temp;               // Düsentemperatur laut Slicer, 0 = unbekannt
+  float nozzle;           // Düse, für die gesliced wurde, 0 = unbekannt
   float flow;             // Flussfaktor laut Slicer, 0 = unbekannt
   bool used;              // wird in der Datei benutzt
 } ji_fil_t;

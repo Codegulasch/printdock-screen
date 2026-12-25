@@ -1026,7 +1026,7 @@ static void *worker(void *arg) {
         pthread_mutex_lock(&lk);
         if (Z.gen == zg) {
           if (R.open) Z.dirty = true;
-          else kaputt = zg;
+          else kaputt = zg, SI_.fehler = true, SI_.seq++;
         }
         pthread_mutex_unlock(&lk);
       }
@@ -1103,7 +1103,7 @@ void sz_zeige(const char *path, int number, bool fertig) {
       snprintf(Z.path, sizeof Z.path, "%s", path);
       Z.gen++;
       Z.dirty = true;
-      SI_.ok = SI_.duese = false;
+      SI_.ok = SI_.duese = SI_.fehler = false;
       SI_.seq++;
     }
     if (number != Z.number || fertig != Z.fertig) Z.dirty = true;

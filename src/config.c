@@ -25,6 +25,7 @@ void config_defaults(void) {
   g_cfg.sleep_min = 10;
   g_cfg.sleep_mode = 1;
   g_cfg.alarm = 1;
+  g_cfg.first_layer = 1;
   g_cfg.accent = F_AKZENT_STANDARD;
   g_cfg.night_from = -1;
   g_cfg.night_to = -1;
@@ -81,6 +82,7 @@ bool config_load(const char *path) {
   jint(o, "sleep_min", &g_cfg.sleep_min);
   jint(o, "sleep_mode", &g_cfg.sleep_mode);
   jint(o, "alarm", &g_cfg.alarm);
+  jint(o, "first_layer", &g_cfg.first_layer);
   char farbe[16] = "";
   jstr(o, "accent", farbe, sizeof farbe);
   if (farbe[0] == '#' && strlen(farbe) == 7 && strspn(farbe + 1, "0123456789abcdefABCDEF") == 6) g_cfg.accent = (int)strtol(farbe + 1, NULL, 16);
@@ -114,6 +116,7 @@ bool config_save(void) {
   cJSON_AddNumberToObject(o, "sleep_min", g_cfg.sleep_min);
   cJSON_AddNumberToObject(o, "sleep_mode", g_cfg.sleep_mode);
   cJSON_AddNumberToObject(o, "alarm", g_cfg.alarm);
+  cJSON_AddNumberToObject(o, "first_layer", g_cfg.first_layer);
   char farbe[16];
   snprintf(farbe, sizeof farbe, "#%06X", (unsigned)g_cfg.accent & 0xFFFFFF);
   cJSON_AddStringToObject(o, "accent", farbe);

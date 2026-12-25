@@ -619,6 +619,10 @@ static void parse_gcode_block(const char *txt, jobinfo_t *j, int *n_max) {
         } else if (!strcmp(k, "nozzle_temperature")) {
           c = split_list(v, vals);
           for (int i = 0; i < c; i++) j->f[i].temp = atoi(vals[i]);
+        } else if (!strcmp(k, "nozzle_diameter")) {
+          c = split_list(v, vals);
+          for (int i = 0; i < JI_MAX && c > 0; i++) j->f[i].nozzle = (float)atof(vals[i < c ? i : 0]);
+          c = 0; // sagt nichts über die Anzahl der Filamente
         } else if (!strcmp(k, "filament_flow_ratio")) {
           c = split_list(v, vals);
           for (int i = 0; i < c; i++) j->f[i].flow = (float)atof(vals[i]);

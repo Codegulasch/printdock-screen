@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.0
+
+- **Druck vorbereiten** zeigt das Teil räumlich, mit Druckzeit, Gewicht und Maßen.
+- **Datei-Check vor dem Druck:** Passt die Düse, ist die Temperatur richtig für das Material im Kopf, bleibt alles auf dem Bett? Bei Problemen fragt der Screen noch einmal nach.
+- **Ist die Platte frei?** Vor jedem Start zeigt das Display das Kamerabild.
+- **Erste Schicht:** Danach fragt der Screen einmal mit Kamerabild nach. Der Druck läuft weiter, die Ansicht schließt sich nach 90 Sekunden. Abschaltbar in den Einstellungen.
+- Alle Befehle sind mit dem Quellcode der U1-Firmware 2.2.0 abgeglichen (`tests/firmware_check.py`).
+
 ## 0.13.1
 
 - **Jeder Zustand mit eigener Ansicht:** Beim Aufheizen färbt sich das Bett, und das Ziel steht groß da. In der Pause steht der Grund als Überschrift, bei einer Störung markiert ein Ring die Stelle, an der der Druck steht. Fertige Drucke zeigen das ganze Teil mit Druckzeit; die eigene Karte „Druck fertig“ entfällt.

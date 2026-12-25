@@ -345,6 +345,7 @@ static struct {
 } OV;
 static bool ly_pickmode;
 static void prep_back(void);
+static void platte_frei(confirm_cb_t ja, confirm_cb_t zurueck);
 static const char *action_text(const char *ac);
 static void ov_close(lv_event_t *e) {
   (void)e;
@@ -627,7 +628,7 @@ static void cam_open(lv_event_t *e) {
 }
 static void cam_tick(void) {
   camimg_t *c = data_take_camera();
-  bool open = OV.root && OV.kind == 7;
+  bool open = OV.root && (OV.kind == 7 || OV.kind == 17 || OV.kind == 18);
   if (c) {
     CAM.pending = false;
     if (open && c->ok) {
@@ -646,7 +647,7 @@ static void cam_tick(void) {
   if (!open) return;
   if (CAM.pending && lv_tick_elaps(CAM.req) > 8000) CAM.pending = false;
   if (!CAM.pending && (!CAM.req || lv_tick_elaps(CAM.req) > 800)) {
-    data_want_camera(456, 256);
+    data_want_camera(OV.kind == 7 ? 456 : 300, OV.kind == 7 ? 256 : 172);
     CAM.pending = true;
     CAM.req = lv_tick_get();
   }
@@ -2279,6 +2280,12 @@ static struct {
   float pause_z;
   bool keep_map;          // Zuordnung von Hand nicht neu vorschlagen
   lv_obj_t *tgt[JI_MAX], *tgt_sw[JI_MAX], *warn[JI_MAX], *start;
+  // Prüfung der Datei
+  lv_obj_t *bild, *masse, *pruef;
+  bild_t *b;
+  uint32_t seq;
+  bool schwer;              // vor dem Start noch einmal nachfragen
+  char schwer_text[300], pruef_alt[700];
 } PR;
 
 // Farbabstand nach CIEDE2000 (wie das Auge Farben unterscheidet): unter 2 kaum sichtbar, über 15 deutlich anders
@@ -2426,6 +2433,7 @@ static void prep_show_row(int i, const state_t *st) {
   show(PR.warn[i], w[0] != 0);
 }
 
+static void prep_pruefen(const state_t *st);
 static void prep_refresh(void) {
   if (OV.kind != 6 || !PR.ji) return;
   state_t st;
@@ -2438,6 +2446,7 @@ static void prep_refresh(void) {
     prep_show_row(i, &st);
     if (PR.ji->f[i].used && !st.slot[PR.map[i]].loaded) ok = false;
   }
+  prep_pruefen(&st);
   if (PR.start) enable(PR.start, ok && PR.ji->ok);
 }
 
@@ -2451,8 +2460,18 @@ static void prep_opt_cb(lv_event_t *e) {
   PR.opt[k] = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
 }
 
+static void prep_start_do(void);
+static void prep_start_frei(void) { platte_frei(prep_start_do, prep_back); }
 static void prep_start_cb(lv_event_t *e) {
   (void)e;
+  if (!PR.ji || !printer_ready()) {
+    toast("Der Drucker ist gerade nicht bereit");
+    return;
+  }
+  if (PR.schwer) confirm_ex("Trotzdem drucken?", PR.schwer_text, "Trotzdem drucken", B_RED, prep_start_frei, "Zurück", NULL);
+  else prep_start_frei();
+}
+static void prep_start_do(void) {
   if (!PR.ji || !printer_ready()) {
     toast("Der Drucker ist gerade nicht bereit");
     return;
@@ -2516,6 +2535,8 @@ static void prep_pause_cb(lv_event_t *e) {
 }
 static int prep_pause_layer(void) { return PR.pause; }
 
+static void prep_kopfteil(lv_obj_t *b, const jobinfo_t *j);
+static void prep_pruefen(const state_t *st);
 static void prep_build(void) {
   lv_obj_t *b = OV.body;
   lv_obj_clean(b);
@@ -2525,21 +2546,15 @@ static void prep_build(void) {
   state_lock();
   memcpy(&st, &g_state, sizeof st);
   state_unlock();
-  char t[160], d[32];
-  lv_obj_t *n = label(b, PR.name, &kz_15b, C_TINTE);
-  lv_obj_set_width(n, lv_pct(100));
-  lv_label_set_long_mode(n, LV_LABEL_LONG_DOT);
+  char t[160];
   if (!j->ok) {
+    label(b, PR.name, &kz_15b, C_TINTE);
     lv_obj_t *x = label(b, j->err[0] ? j->err : "Datei nicht lesbar", &kz_13, C_FEHL);
     lv_obj_set_width(x, lv_pct(100));
     enable(PR.start, false);
     return;
   }
-  if (j->est > 0) fmt_dur(d, sizeof d, j->est);
-  else snprintf(d, sizeof d, "– min");
-  snprintf(t, sizeof t, "%s%s%.0f g Filament", d, j->weight > 0 ? " · " : "", j->weight > 0 ? j->weight : 0);
-  if (j->weight <= 0) snprintf(t, sizeof t, "%s", d);
-  label(b, t, &kz_13, C_MATT);
+  prep_kopfteil(b, j);
   overline(b, "Filament zuordnen");
   int nused = 0;
   for (int i = 0; i < j->n; i++) if (j->f[i].used) nused++;
@@ -2633,7 +2648,10 @@ static void prep_build(void) {
   prep_refresh();
 }
 
+#include "ui_start.inc"
+
 static void prep_frame(void) {
+  PR.pruef = PR.bild = NULL;
   lv_obj_t *b = ov_open(6, "Druck vorbereiten", true);
   label(b, "Datei wird gelesen …", &kz_13, C_MATT);
   PR.start = button(OV.foot, "Drucken", B_GO, prep_start_cb, NULL);
@@ -2802,7 +2820,7 @@ static void pd_start_cb(lv_event_t *e) {
     toast("Der Drucker ist gerade nicht bereit");
     return;
   }
-  confirm("Auftrag starten?", "PrintDock schickt die Datei an den Drucker und startet den Druck. Die Druckplatte muss frei und sauber sein.", "Starten", B_GO, do_pd_start);
+  platte_frei(do_pd_start, NULL);
 }
 static const char *pd_status_text(const pd_job_t *j, uint32_t *color) {
   *color = C_MATT;
@@ -3813,6 +3831,10 @@ static void alarm_sw_cb(lv_event_t *e) {
   g_cfg.alarm = lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED);
   config_save();
 }
+static void schicht_sw_cb(lv_event_t *e) {
+  g_cfg.first_layer = lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED);
+  config_save();
+}
 static void bright_cb(lv_event_t *e) {
   lv_obj_t *s = lv_event_get_target_obj(e);
   g_cfg.brightness = lv_slider_get_value(s);
@@ -4030,6 +4052,13 @@ static void page_settings(lv_obj_t *p) {
   lv_obj_set_style_bg_color(asw, C(C_AKZENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
   if (g_cfg.alarm) lv_obj_add_state(asw, LV_STATE_CHECKED);
   lv_obj_add_event_cb(asw, alarm_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
+  r = set_row(c, "Nach der ersten Schicht nachfragen");
+  lv_obj_t *esw = lv_switch_create(r);
+  lv_obj_set_size(esw, 46, 24);
+  lv_obj_set_style_bg_color(esw, C(C_LINIE), 0);
+  lv_obj_set_style_bg_color(esw, C(C_AKZENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
+  if (g_cfg.first_layer) lv_obj_add_state(esw, LV_STATE_CHECKED);
+  lv_obj_add_event_cb(esw, schicht_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
   r = set_row(c, "Nachts aus");
   lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(r, night_cb, LV_EVENT_CLICKED, NULL);
@@ -5476,6 +5505,7 @@ static void print_end_check(const state_t *st) {
 }
 
 static int rest;
+static bool ansicht_ruht(void) { return rest != 0; }
 // ---------------------------------------------------------------- Läuft gerade: alles, was der U1 außerhalb eines Drucks tut
 static struct {
   lv_obj_t *root, *title, *step, *gross, *klein, *bar, *time, *stage[4], *bild;
@@ -5712,9 +5742,12 @@ void ui_update(bool force) {
 
   bool druck = st.job == JOB_PRINTING || st.job == JOB_PAUSED;
   bool liegt = st.job == JOB_COMPLETE && !S.weg;
-  sz_zeige(druck || liegt ? st.filename : "", st.layer, liegt);
+  bool plant = OV.root && OV.kind == 6 && PR.path[0]; // „Druck vorbereiten“ zeigt das ganze Teil
+  if (plant) sz_zeige(PR.path, 0, true);
+  else sz_zeige(druck || liegt ? st.filename : "", st.layer, liegt);
   sz_bett(druck && st.layer < 1 && st.bed.temp > 30 ? LV_CLAMP(1, (int)((st.bed.temp - 26) / 4.5f), 8) : 0);
-  sz_ruhe(rest || cur_page != PAGE_START);
+  sz_ruhe(rest || (cur_page != PAGE_START && !plant));
+  erste_schicht(&st);
   static uint32_t geholt;
   static job_t letzter = (job_t)-1;
   if (cur_page == PAGE_START && st.mr_online && (letzter != st.job || lv_tick_elaps(geholt) > 300000)) { // für „Heute“ und „Neueste Datei“
@@ -5934,8 +5967,8 @@ void ui_debug_open(int what) {
   else if (what == 1) filament_editor(0, &st.slot[0]);
   else if (what == 3) tune_open(NULL);
   else if (what == 4) file_detail_open(0);
-  else if (what == 6) {
-    prep_open("Zahnrad_Set_4x.gcode", "Zahnrad Set 4x");
+  else if (what == 6 || what == 80) { // 80: Datei passt nicht
+    prep_open("Halterung_Werkbank_v3.gcode", "Halterung Werkbank v3");
     jobinfo_t *j = calloc(1, sizeof *j);
     snprintf(j->path, sizeof j->path, "%s", PR.path);
     j->ok = true;
@@ -5951,11 +5984,16 @@ void ui_debug_open(int what) {
       j->f[i].has_color = true;
       j->f[i].grams = gr[i];
       j->f[i].used = true;
-      j->f[i].temp = 220;
+      j->f[i].temp = what == 80 && i == 1 ? 290 : i == 1 ? 240 : 220;
+      j->f[i].nozzle = what == 80 && i == 0 ? 0.6f : 0.4f;
       j->f[i].flow = 0.98f;
     }
     PR.ji = j;
+    state_lock();
+    for (int i = 0; i < 4; i++) g_state.nozzle[i] = 0.4f;
+    state_unlock();
     prep_build();
+    for (int i = 0; i < 20; i++) usleep(60000), lv_timer_handler(), ui_update(true);
   } else if (what == 7) {
     state_lock();
     g_state.nexc = 1;
@@ -5982,14 +6020,14 @@ void ui_debug_open(int what) {
     g_state.revision++;
     state_unlock();
     ui_update(true);
-  } else if (what == 9) { // Kamera mit Testbild
+  } else if (what == 9 || what == 78 || what == 79) { // Kamera mit Testbild; 78 Platte frei?, 79 erste Schicht
     camimg_t *c = calloc(1, sizeof *c);
-    int w = 456, h = 256;
+    int w = what == 9 ? 456 : 300, h = what == 9 ? 256 : 172;
     uint8_t *px = malloc((size_t)w * h * 4);
     for (int y = 0; y < h; y++)
       for (int x = 0; x < w; x++) {
         uint8_t *o = px + ((size_t)y * w + x) * 4;
-        int bed = y > 150, part = x > 170 && x < 290 && y > 95 && y < 175;
+        int bed = y > h * 0.55f, part = what != 78 && x > w * 0.37f && x < w * 0.64f && y > h * (what == 79 ? 0.66f : 0.37f) && y < h * 0.70f;
         int r = bed ? 40 + (x + y) % 7 : 70 + y / 6, g = bed ? 44 : 74 + y / 6, bl = bed ? 52 : 82 + y / 5;
         if (part) r = 230, g = 120 - (y - 95), bl = 30;
         o[0] = bl, o[1] = g, o[2] = r, o[3] = 255;
@@ -6004,7 +6042,10 @@ void ui_debug_open(int what) {
     c->ok = true;
     data_free_camera(CAM.img);
     CAM.img = c;
-    cam_open(NULL);
+    if (what == 78) platte_frei(NULL, NULL);
+    else if (what == 79) erste_schicht_zeigen();
+    else cam_open(NULL);
+    if (what != 9) lv_image_set_src(CAM.obj, &CAM.img->dsc), lv_obj_add_flag(CAM.lbl, LV_OBJ_FLAG_HIDDEN);
     CAM.pending = true;
     CAM.req = lv_tick_get();
   }
@@ -6340,6 +6381,10 @@ int ui_pause_test(const char *file) {
   ly_pause_cb(NULL);
   pump_ui(3);
   prep_start_cb(NULL);
+  pump_ui(3);
+  CHECK(OV.kind == 17 || dlg, "fragt nach der freien Platte");
+  if (OV.kind == 17) pf_ja_cb(NULL);
+  else dlg_ok(NULL);
   pump_ui(20);
   CHECK(OV.kind == 0, "gestartet");
 
