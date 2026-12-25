@@ -136,23 +136,49 @@ static bool spule_farbe(float u, float v, uint32_t fil, float r, uint32_t *c) {
   if (w) return *c = w == 1 ? farbe_mix(g, kern, 40) : mantel(g, t), true;
   return false;
 }
+// Unterschied zweier Farben je Kanal, 256 = nur einer der beiden Punkte liegt auf der Spule
+static int abstand(uint32_t a, uint32_t b) {
+  if ((a ^ b) >> 24) return 256;
+  int m = 0;
+  for (int s = 0; s <= 16; s += 8) m = LV_MAX(m, abs((int)(a >> s & 255) - (int)(b >> s & 255)));
+  return m;
+}
 void bild_spule(bild_t *b, float x, float y, float w, uint32_t farbe, float voll, bool leer) {
   float f = 190 / w, r = leer ? 30 : 34 + 44 * (voll < 0 ? 0 : voll > 1 ? 1 : voll);
   if (leer) farbe = 0xC4C6C0;
-  int x0 = (int)floorf(x), y0 = (int)floorf(y), x1 = (int)ceilf(x + w), y1 = (int)ceilf(y + w * 1.14f);
-  for (int py = y0; py < y1; py++)
-    for (int px = x0; px < x1; px++) {
+  int x0 = (int)floorf(x), y0 = (int)floorf(y), x1 = (int)ceilf(x + w), y1 = (int)ceilf(y + w * 1.14f), bw = x1 - x0;
+  // Erst die Mitte jedes Bildpunkts, danach nur die Kanten fein: das meiste ist einfarbig
+  uint32_t *zeile = calloc((size_t)(bw + 2) * 3, 4);
+  if (!zeile) return;
+  uint32_t *z[3] = { zeile + 1, zeile + bw + 3, zeile + 2 * bw + 5 };
+  for (int py = y0 - 1; py < y1; py++) {
+    uint32_t *t = z[0];
+    z[0] = z[1], z[1] = z[2], z[2] = t;
+    for (int i = 0; i < bw; i++) { // Zeile darunter
+      float sx = (x0 + i + .5f - x) * f - 73, sy = (py + 1.5f - y) * f - 120, u = sx / COS30;
+      uint32_t c;
+      z[2][i] = spule_farbe(u, sy - u / 2, farbe, r, &c) ? c | 0xFF000000 : 0;
+    }
+    if (py < y0) continue;
+    for (int i = 0; i < bw; i++) {
+      uint32_t m = z[1][i];
+      if (abstand(m, z[1][i - 1]) < 14 && abstand(m, z[1][i + 1]) < 14 && abstand(m, z[0][i]) < 14 && abstand(m, z[2][i]) < 14) {
+        if (m) punkt(b, x0 + i, py, m & 0xFFFFFF, 1);
+        continue;
+      }
       float s[3] = { 0 };
       int k = 0;
-      for (int i = 0; i < N * N; i++) {
-        float sx = (px + (i % N + .5f) / N - x) * f - 73, sy = (py + (i / N + .5f) / N - y) * f - 120, u = sx / COS30;
+      for (int j = 0; j < N * N; j++) {
+        float sx = (x0 + i + (j % N + .5f) / N - x) * f - 73, sy = (py + (j / N + .5f) / N - y) * f - 120, u = sx / COS30;
         uint32_t c;
         if (!spule_farbe(u, sy - u / 2, farbe, r, &c)) continue;
         k++;
         s[0] += c >> 16 & 255, s[1] += c >> 8 & 255, s[2] += c & 255;
       }
-      if (k) punkt(b, px, py, (uint32_t)(s[0] / k) << 16 | (uint32_t)(s[1] / k) << 8 | (uint32_t)(s[2] / k), k / (float)(N * N));
+      if (k) punkt(b, x0 + i, py, (uint32_t)(s[0] / k) << 16 | (uint32_t)(s[1] / k) << 8 | (uint32_t)(s[2] / k), k / (float)(N * N));
     }
+  }
+  free(zeile);
 }
 
 void bild_foto(bild_t *b, const lv_image_dsc_t *q, int x, int y, int w, int h) {
