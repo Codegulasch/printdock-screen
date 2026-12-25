@@ -34,6 +34,9 @@ deps:
 u1: build/u1/printdock-screen
 sim: build/sim/printdock-screen
 
+# Eigene Dateien neu übersetzen, wenn sich eine Kopfdatei ändert (Version, Einstellungen)
+$(filter build/u1/obj/src/%,$(U1_OBJ)) $(filter build/sim/obj/src/%,$(SIM_OBJ)): $(wildcard src/*.h)
+
 build/u1/obj/%.o: %.c src/lv_conf.h
 	@mkdir -p $(dir $@)
 	@$(ZIG) cc -target aarch64-linux-musl $(CFLAGS) -c $< -o $@
