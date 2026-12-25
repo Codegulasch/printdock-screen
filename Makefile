@@ -63,7 +63,7 @@ dist: build/u1/printdock-screen
 	cp install/install.sh build/pkg/printdock-screen/
 	cp README.md LICENSE build/pkg/printdock-screen/
 	echo "$(VERSION)" > build/pkg/printdock-screen/VERSION
-	tar -C build/pkg -czf build/printdock-screen-u1.tar.gz printdock-screen
+	COPYFILE_DISABLE=1 tar -C build/pkg -czf build/printdock-screen-u1.tar.gz printdock-screen
 	@echo "→ build/printdock-screen-u1.tar.gz ($(VERSION))"
 
 clean:
