@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.1
+
+- **Fehler behoben:** Der U1 meldet seinen Zustand als Zahl. PDS hat ihn deshalb auf dem echten Gerät nie erkannt.
+- **Läuft gerade:** Alles, was der U1 außerhalb eines Drucks tut, hat eine eigene Anzeige: was passiert, Temperatur, Messpunkt und Laufzeit. Im Druck steht die Vorbereitung über dem Dateinamen.
+
 ## 0.11.0
 
 - **Pause schon beim Vorbereiten:** Zeile „Pause einlegen“ unter den Druckoptionen. Die Schicht wird in der Schicht-Ansicht ausgesucht, mit Höhe in mm. Die Pause wird vor dem Start gesetzt.

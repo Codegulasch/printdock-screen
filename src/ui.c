@@ -321,6 +321,7 @@ static struct {
 } OV;
 static bool ly_pickmode;
 static void prep_back(void);
+static const char *action_text(const char *ac);
 static void ov_close(lv_event_t *e) {
   (void)e;
   if (OV.root && OV.kind == 12 && ly_pickmode) {
@@ -1383,6 +1384,9 @@ static void update_start(const state_t *st) {
     file_title(st->filename, name, sizeof name);
     lv_label_set_text(S.name, name[0] ? name : "Druck");
     lv_label_set_text(S.ov, st->job == JOB_PAUSED ? "// pausiert" : "// druckt");
+    const char *now_doing = action_text(st->action_code);
+    if (!now_doing && st->bed.target > 0 && st->bed.temp < st->bed.target - 3 && st->layer < 1) now_doing = "Bett heizt auf";
+    if (now_doing && st->job == JOB_PRINTING) lv_label_set_text_fmt(S.ov, "// %s", now_doing);
     btn_text(S.btn_pause, st->job == JOB_PAUSED ? "Fortsetzen" : "Pause");
     lv_label_set_text(S.pause_note, pause_reason);
     show(S.pause_note, st->job == JOB_PAUSED && pause_reason[0]);
@@ -5008,6 +5012,162 @@ static void print_end_check(const state_t *st) {
   }
 }
 
+static int rest;
+// ---------------------------------------------------------------- Läuft gerade: alles, was der U1 außerhalb eines Drucks tut
+static struct {
+  lv_obj_t *root, *title, *step, *detail, *bar, *time, *stage[4];
+  uint32_t since, warm_since;
+  bool hidden;
+} AC;
+
+// Was der U1 gerade tut, in einem Satz; NULL, wenn er nichts meldet
+static const char *action_text(const char *ac) {
+  static const struct { const char *code, *text; } t[] = {
+    { "HOMING", "Achsen fahren zum Start" }, { "DETECT_PLATE", "Druckplatte wird geprüft" }, { "PRINT_BED_DETECTING", "Druckplatte wird geprüft" },
+    { "PREHEAT_CHAMBER", "Bauraum wird aufgewärmt" }, { "BED_PREHEATING", "Bett wird aufgewärmt" }, { "BED_PRESCANNING", "Bett wird an den Ecken geprüft" },
+    { "BED_LEVELING", "Bett wird vermessen" }, { "CLEAN_NOZZLE", "Düse wird gereinigt" }, { "COOL_NOZZLE", "Düse kühlt ab" },
+    { "OFFSET_PROBE", "Düse wird vermessen" }, { "FLOW_CALIBRATING", "Fluss wird gemessen" }, { "SHAPER_CALIBRATING", "Schwingungen werden gemessen" },
+    { "AUTO_LOADING", "Filament wird geladen" }, { "PRINT_AUTO_FEEDING", "Filament wird geladen" }, { "AUTO_UNLOADING", "Filament wird entladen" },
+    { "PRINT_AUTO_UNLOADING", "Filament wird entladen" }, { "MANUAL_LOADING", "Filament wird von Hand geladen" }, { "PRINT_PREEXTRUDING", "Düse wird gefüllt" },
+    { "PRINT_REPLENISHING", "Wechsel auf die nächste Spule" }, { "PRINT_SWITCH_CHECKING", "Werkzeugwechsel wird geprüft" },
+    { "PRINT_RESUMING", "Druck wird fortgesetzt" }, { "PRINT_PL_RESTORE", "Druck wird wiederhergestellt" }, { "RESET_TO_INITIAL", "Ausgangslage wird angefahren" },
+    { "PROBE_REFERENCE_POINTS", "Ecken werden angetastet" }, { "PICK_VERIFY", "Werkzeug aufnehmen wird geprüft" }, { "PARK_VERIFY", "Werkzeug ablegen wird geprüft" },
+    { "PARK_POINT_CALIBRATING", "Ablageplätze werden eingemessen" }, { "HOMING_ORIGIN_CALIBRATING", "Nullpunkt wird eingemessen" }, { "STEPPER_CALIBRATING", "Motoren werden eingemessen" },
+  };
+  for (size_t i = 0; i < sizeof t / sizeof *t; i++)
+    if (!strcmp(ac, t[i].code)) return t[i].text;
+  return NULL;
+}
+
+static const char *activity_title(const state_t *st) {
+  static const struct { const char *ms; int tag; const char *title; } t[] = {
+    { "BED_LEVELING", TAG_MESH, "Bett vermessen" }, { "XYZ_OFFSET_CALIBRATE", TAG_XY2, "Düsenversatz messen" }, { "XYZ_OFFSET_CALIBRATE", TAG_XY1, "Düsenversatz messen" },
+    { "SHAPER_CALIBRATE", TAG_SHAPER, "Resonanz messen" }, { "FLOW_CALIBRATION", TAG_PA, "Fluss kalibrieren" }, { "SCREWS_TILT_ADJUST", 0, "Bettschrauben einstellen" },
+    { "AUTO_LOAD", 0, "Filament laden" }, { "MANUAL_LOAD", 0, "Filament laden" }, { "AUTO_UNLOAD", 0, "Filament entladen" }, { "UPGRADING", 0, "Firmware wird aktualisiert" },
+    { "PARK_POINT_MANUAL_CALIBRATION", 0, "Ablageplätze einmessen" }, { "HOMING_ORIGIN_CALIBRATION", 0, "Nullpunkt einmessen" }, { "STEPPER_RESONANCE_CALIBRATE", 0, "Motoren einmessen" },
+  };
+  for (size_t i = 0; i < sizeof t / sizeof *t; i++)
+    if ((t[i].tag && M.running == t[i].tag) || !strcmp(st->main_state, t[i].ms)) return t[i].title;
+  return NULL;
+}
+
+static void activity_close(void) {
+  if (AC.root) lv_obj_delete(AC.root);
+  AC.root = NULL;
+}
+static void activity_hide_cb(lv_event_t *e) {
+  (void)e;
+  AC.hidden = true;
+  if (AC.root) lv_obj_delete_async(AC.root);
+  AC.root = NULL;
+}
+
+static void activity_update(const state_t *st) {
+  const char *title = activity_title(st);
+  bool printing = st->job == JOB_PRINTING || st->job == JOB_PAUSED;
+  if (!title || printing || st->klippy != KLIPPY_READY) {
+    activity_close();
+    AC.hidden = false;
+    AC.since = AC.warm_since = 0;
+    return;
+  }
+  if (!AC.since) AC.since = lv_tick_get();
+  // Eigene Anzeigen und Rückfragen haben Vorrang
+  if (dlg || M.wait || FW.on || (OV.root && OV.kind == 10) || AC.hidden) {
+    activity_close();
+    return;
+  }
+  bool mesh = !strcmp(title, "Bett vermessen");
+  if (!AC.root) {
+    if (rest) return;
+    AC.root = box(lv_layer_top());
+    lv_obj_add_flag(AC.root, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(AC.root, lv_pct(100), lv_pct(100));
+    lv_obj_set_style_bg_color(AC.root, C(C_WERKBANK), 0);
+    lv_obj_set_style_bg_opa(AC.root, LV_OPA_COVER, 0);
+    stripe(AC.root);
+    AC.title = label(AC.root, "", &kz_disp_16, C_TINTE);
+    lv_obj_set_pos(AC.title, 16, 18);
+    static const char *const names[4] = { "Platte prüfen", "Aufheizen", "Durchwärmen", "Messen" };
+    for (int i = 0; i < 4; i++) {
+      AC.stage[i] = label(AC.root, names[i], &kz_text_12, C_GED);
+      lv_obj_set_pos(AC.stage[i], 16 + i * 115, 56);
+      lv_obj_set_width(AC.stage[i], 107);
+      lv_obj_set_style_border_width(AC.stage[i], 3, 0);
+      lv_obj_set_style_border_side(AC.stage[i], LV_BORDER_SIDE_TOP, 0);
+      lv_obj_set_style_pad_top(AC.stage[i], 4, 0);
+    }
+    AC.step = label(AC.root, "", &kz_disp_16, C_TINTE);
+    lv_obj_set_pos(AC.step, 16, 108);
+    lv_obj_set_width(AC.step, 448);
+    lv_label_set_long_mode(AC.step, LV_LABEL_LONG_WRAP);
+    AC.detail = label(AC.root, "", &kz_text_12, C_GED);
+    lv_obj_set_pos(AC.detail, 16, 160);
+    AC.bar = lv_bar_create(AC.root);
+    lv_obj_set_pos(AC.bar, 16, 184);
+    lv_obj_set_size(AC.bar, 448, 12);
+    lv_obj_set_style_bg_color(AC.bar, C(C_LINIE), 0);
+    lv_obj_set_style_bg_opa(AC.bar, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(AC.bar, C(0x2E7D43), LV_PART_INDICATOR);
+    lv_bar_set_range(AC.bar, 0, 1000);
+    AC.time = label(AC.root, "", &kz_text_12, C_GED);
+    lv_obj_set_pos(AC.time, 16, 222);
+    lv_obj_t *h = label(AC.root, "Der Drucker arbeitet. Bitte nicht hineingreifen.", &kz_text_12, C_TINTE);
+    lv_obj_set_pos(h, 16, 244);
+    lv_obj_t *b = button(AC.root, "Ausblenden", B_NORMAL, activity_hide_cb, NULL);
+    lv_obj_set_size(b, 140, 36);
+    lv_obj_set_pos(b, 324, 272);
+  }
+  lv_label_set_text(AC.title, title);
+
+  const char *what = action_text(st->action_code);
+  char d[80] = "";
+  int value = -1, stage = -1;
+  bool bed_heating = st->bed.target > 0 && st->bed.temp < st->bed.target - 1.5f;
+  int hot = -1;
+  for (int i = 0; i < PDS_TOOLS; i++)
+    if (st->ext[i].target > 0 && st->ext[i].temp < st->ext[i].target - 3) hot = i;
+  bool probing = !strcmp(st->action_code, "BED_LEVELING") && st->mesh_total > 0 && st->mesh_point > 0;
+  if (bed_heating) {
+    what = "Bett heizt auf";
+    snprintf(d, sizeof d, "%.0f von %.0f °C", st->bed.temp, st->bed.target);
+    value = (int)(1000 * st->bed.temp / st->bed.target);
+    stage = 1;
+  } else if (hot >= 0) {
+    what = "Düse heizt auf";
+    snprintf(d, sizeof d, "Kopf %d: %.0f von %.0f °C", hot + 1, st->ext[hot].temp, st->ext[hot].target);
+    value = (int)(1000 * st->ext[hot].temp / st->ext[hot].target);
+  } else if (probing) {
+    snprintf(d, sizeof d, "Messpunkt %d von %d", st->mesh_point, st->mesh_total);
+    value = 1000 * st->mesh_point / st->mesh_total;
+    stage = 3;
+  } else if (mesh && !strcmp(st->action_code, "DETECT_PLATE")) stage = 0;
+  else if (mesh && M.running == TAG_MESH && st->bed.target > 0) {
+    // AUTO_BED_MESH_CALIBRATE wartet bei heißem Bett zwei Minuten, ohne etwas zu melden
+    if (!AC.warm_since) AC.warm_since = lv_tick_get();
+    int left = 120 - (int)(lv_tick_elaps(AC.warm_since) / 1000);
+    if (left > 0) {
+      what = "Bett wärmt durch, damit es richtig gemessen wird";
+      snprintf(d, sizeof d, "noch etwa %d:%02d", left / 60, left % 60);
+      value = 1000 - 1000 * left / 120;
+      stage = 2;
+    } else stage = 3;
+  }
+  lv_label_set_text(AC.step, what ? what : "Der U1 arbeitet …");
+  lv_label_set_text(AC.detail, d);
+  show(AC.bar, value >= 0);
+  if (value >= 0) lv_bar_set_value(AC.bar, value > 1000 ? 1000 : value, LV_ANIM_OFF);
+  for (int i = 0; i < 4; i++) {
+    show(AC.stage[i], mesh);
+    lv_obj_set_style_text_color(AC.stage[i], C(i == stage ? C_TINTE : C_GED), 0);
+    lv_obj_set_style_border_color(AC.stage[i], C(i == stage ? 0x2E7D43 : C_LINIE), 0);
+  }
+  int s = (int)(lv_tick_elaps(AC.since) / 1000);
+  char tm[40];
+  snprintf(tm, sizeof tm, "läuft seit %d:%02d", s / 60, s % 60);
+  lv_label_set_text(AC.time, tm);
+}
+
 void ui_update(bool force) {
   static time_t last_clock;
   state_t st;
@@ -5045,6 +5205,7 @@ void ui_update(bool force) {
   if (OV.root && OV.kind == 9 && st.job != JOB_PRINTING && st.job != JOB_PAUSED) ov_close(NULL);
   if (OV.root && OV.kind == 6) prep_refresh();
   u1_messages(&st);
+  activity_update(&st);
 
   switch (cur_page) {
     case PAGE_START: update_start(&st); break;
@@ -5235,7 +5396,7 @@ void ui_sleep_tick(void) {
     last_bl_write = lv_tick_get();
   }
   if (alarm) return;
-  if (M.wait || sc_running() || fw_working()) return; // wartet auf den Menschen: Display anlassen
+  if (M.wait || sc_running() || fw_working() || AC.root) return; // wartet auf den Menschen: Display anlassen
   uint32_t idle = lv_display_get_inactive_time(NULL);
   if (night_now() && idle > 60000u) return rest_enter(3);
   if (g_cfg.sleep_min <= 0 || idle < (uint32_t)g_cfg.sleep_min * 60000u) return;
@@ -5472,6 +5633,18 @@ void ui_debug_open(int what) {
       lv_obj_update_layout(OV.body);
       lv_obj_scroll_to_y(OV.body, LV_COORD_MAX, LV_ANIM_OFF);
     }
+  } else if (what == 56 || what == 57) { // Läuft gerade: Bett heizt / Messpunkte
+    state_lock();
+    g_state.job = JOB_IDLE;
+    snprintf(g_state.main_state, sizeof g_state.main_state, "BED_LEVELING");
+    snprintf(g_state.action_code, sizeof g_state.action_code, what == 56 ? "BED_PREHEATING" : "BED_LEVELING");
+    g_state.bed.target = 55;
+    g_state.bed.temp = what == 56 ? 41 : 55;
+    g_state.mesh_point = what == 56 ? 0 : 14;
+    g_state.mesh_total = 36;
+    g_state.revision++;
+    state_unlock();
+    ui_update(true);
   } else if (what == 30) {
     do_screws();
   } else if (what == 21) { // KI-Überwachung in den Einstellungen
@@ -5612,6 +5785,21 @@ int ui_pause_test(const char *file) {
   CHECK(!SV.root, "Berühren weckt");
   return !bad;
 #undef CHECK
+}
+
+// Zustand als Zahl wie beim echten U1 (tests/fake_busy.py): erkannt und angezeigt?
+int ui_busy_test(void) {
+  int bad = 0;
+  state_t st;
+  state_lock();
+  memcpy(&st, &g_state, sizeof st);
+  state_unlock();
+  bool ok = !strcmp(st.main_state, "BED_LEVELING") && !strcmp(st.action_code, "BED_PRESCANNING");
+  printf("%s  Zustand 3/258 erkannt: %s %s\n", ok ? "ok  " : "FEHLT", st.main_state, st.action_code), bad += !ok;
+  ui_update(true);
+  ok = AC.root && !strcmp(lv_label_get_text(AC.step), "Bett heizt auf") && !strcmp(lv_label_get_text(AC.detail), "54 von 56 °C");
+  printf("%s  Anzeige: %s | %s\n", ok ? "ok  " : "FEHLT", AC.root ? lv_label_get_text(AC.step) : "-", AC.root ? lv_label_get_text(AC.detail) : "-"), bad += !ok;
+  return !bad;
 }
 
 int ui_flow_step(bool abort_second) {

@@ -33,6 +33,7 @@ Eigene Bedienoberfläche für das Touch-Display des **Snapmaker U1** – ein **C
 - **Großer Alarm:** ganzes Display pulsiert bei einer Störung oder wenn der Drucker von selbst pausiert.
 - **Pause einplanen:** Druck vor einer gewählten Schicht anhalten, z. B. um Magnete einzulegen.
 - **Ruhe und Nacht:** dunkler, Fortschritt groß oder aus; nachts aus; erste Berührung weckt nur. Die große Anzeige wandert jede Minute, damit nichts einbrennt.
+- **Läuft gerade:** Heizt, vermisst, lädt oder kalibriert der U1 außerhalb eines Drucks, zeigt das Display, was passiert – mit Temperatur, Messpunkt und Laufzeit.
 - **Update über PrintDock:** Paket in PrintDock hochladen, am Display installieren – kein SSH mehr nötig.
 - **Bettschrauben einstellen:** geführt von Ecke zu Ecke, mit Live-Wert und Drehrichtung.
 - **KI-Überwachung:** Spaghetti, volle Platte und verklebten Kopf einzeln ein- und ausschalten, mit Empfindlichkeit.

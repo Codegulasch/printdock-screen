@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define PDS_VERSION "0.11.0"
+#define PDS_VERSION "0.11.1"
 #define PDS_TOOLS 4
 
 typedef enum { KLIPPY_UNKNOWN, KLIPPY_READY, KLIPPY_STARTUP, KLIPPY_SHUTDOWN, KLIPPY_ERROR, KLIPPY_OFFLINE } klippy_t;
@@ -85,6 +85,8 @@ typedef struct {
   float z_offset;          // mm (homing_origin z)
   char main_state[24];     // U1: IDLE, PRINTING, AUTO_LOAD, BED_LEVELING …
   char action_code[32];
+  int mesh_point, mesh_total;   // Bettvermessen: Messpunkt x von y
+  float mesh_preheat_left;      // s, Durchwärmen (falls der U1 es meldet)
   feed_t feed[PDS_TOOLS];
 
   // Druck-Einstellungen des U1 (print_task_config)

@@ -250,6 +250,12 @@ static int run_flow(const char *url) {
   ui_create();
   mr_start(url, "");
   for (int i = 0; i < 40; i++) pump(50), ui_update(false);
+  if (getenv("PDS_BUSY")) { // Anzeige „läuft gerade“
+    int ok = ui_busy_test();
+    mr_stop();
+    puts(ok ? "FERTIG" : "FEHLER");
+    return !ok;
+  }
   if (getenv("PDS_PAUSE")) { // Pause beim Vorbereiten und wandernde Ruhe-Anzeige
     int ok = ui_pause_test(getenv("PDS_PAUSE"));
     for (int i = 0; i < 40; i++) pump(50);
@@ -344,6 +350,7 @@ static int run_sim(const char *dir) {
     { PAGE_FILAMENT, 52, "94-spule-weiterdrucken", 1 },
     { PAGE_FILAMENT, 53, "95-spule-spuelen", 1 },
     { PAGE_JOBS, 54, "96-vorbereiten-pause", 1 }, { PAGE_JOBS, 55, "97-pause-schicht-waehlen", 1 },
+    { PAGE_MAINT, 56, "98-laeuft-heizt", 1 }, { PAGE_MAINT, 57, "99-laeuft-messen", 1 },
   };
   for (unsigned i = 0; i < sizeof shots / sizeof *shots; i++) {
     sim_state(shots[i].variant);

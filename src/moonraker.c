@@ -164,6 +164,28 @@ static const char *str(cJSON *o, const char *k) {
   cJSON *v = obj(o, k);
   return cJSON_IsString(v) ? v->valuestring : NULL;
 }
+// Der U1 meldet Zustand und Tätigkeit als Zahl (machine_state_manager.py), nicht als Wort
+static const char *state_name(cJSON *o, const char *k, bool action) {
+  cJSON *v = obj(o, k);
+  if (cJSON_IsString(v)) return v->valuestring;
+  if (!cJSON_IsNumber(v)) return NULL;
+  static const char *const main_names[] = { "IDLE", "PRINTING", "XYZ_OFFSET_CALIBRATE", "BED_LEVELING", "FLOW_CALIBRATION", "SHAPER_CALIBRATE",
+    "UPGRADING", "", "SCREWS_TILT_ADJUST", "AUTO_LOAD", "AUTO_UNLOAD", "MANUAL_LOAD", "PARK_POINT_MANUAL_CALIBRATION", "HOMING_ORIGIN_CALIBRATION", "STEPPER_RESONANCE_CALIBRATE" };
+  static const struct { int code; const char *name; } act[] = { {1, "HOMING"}, {2, "DETECT_PLATE"}, {3, "PREHEAT_CHAMBER"}, {128, "PRINT_PL_RESTORE"},
+    {130, "PRINT_RESUMING"}, {131, "PRINT_REPLENISHING"}, {132, "PRINT_SWITCH_CHECKING"}, {133, "PRINT_AUTO_FEEDING"}, {134, "PRINT_PREEXTRUDING"},
+    {135, "PRINT_AUTO_UNLOADING"}, {136, "PRINT_BED_DETECTING"}, {192, "CLEAN_NOZZLE"}, {193, "CLEAN_NOZZLE"}, {194, "CLEAN_NOZZLE"}, {195, "CLEAN_NOZZLE"},
+    {196, "OFFSET_PROBE"}, {197, "OFFSET_PROBE"}, {198, "OFFSET_PROBE"}, {199, "OFFSET_PROBE"}, {200, "CLEAN_NOZZLE"}, {201, "COOL_NOZZLE"},
+    {256, "BED_LEVELING"}, {257, "BED_PREHEATING"}, {258, "BED_PRESCANNING"}, {320, "FLOW_CALIBRATING"}, {321, "FLOW_CALIBRATING"},
+    {322, "FLOW_CALIBRATING"}, {323, "FLOW_CALIBRATING"}, {384, "SHAPER_CALIBRATING"}, {512, "RESET_TO_INITIAL"}, {513, "PROBE_REFERENCE_POINTS"},
+    {514, "MANUAL_TUNING"}, {515, "PROBING_VERIFY"}, {576, "AUTO_LOADING"}, {640, "AUTO_UNLOADING"}, {704, "MANUAL_LOADING"},
+    {768, "PARK_POINT_CALIBRATING"}, {769, "PICK_VERIFY"}, {770, "PARK_VERIFY"}, {832, "HOMING_ORIGIN_CALIBRATING"}, {896, "STEPPER_CALIBRATING"} };
+  int n = v->valueint;
+  if (!action) return n >= 0 && n < (int)(sizeof main_names / sizeof *main_names) ? main_names[n] : "";
+  for (size_t i = 0; i < sizeof act / sizeof *act; i++)
+    if (act[i].code == n) return act[i].name;
+  return "";
+}
+
 static cJSON *obj_ci(cJSON *o, const char *const *keys) {
   if (!o) return NULL;
   for (int i = 0; keys[i]; i++) {
@@ -329,7 +351,7 @@ static void dump_objects(cJSON *status) {
 static const char *QUERY =
   "/printer/objects/query?webhooks&exclude_object&print_stats&virtual_sdcard&display_status&toolhead&fan"
   "&extruder&extruder1&extruder2&extruder3&heater_bed&print_task_config&filament_detect&led%20cavity_led"
-  "&gcode_move&machine_state_manager&filament_feed%20left&filament_feed%20right&exception_manager"
+  "&gcode_move&bed_mesh=progress&machine_state_manager&filament_feed%20left&filament_feed%20right&exception_manager"
   "&gcode_macro%20SET_PRINT_STATS_INFO&auto_screws_tilt_adjust&defect_detection&filament_motion_sensor%20e0_filament&filament_motion_sensor%20e1_filament&filament_motion_sensor%20e2_filament&filament_motion_sensor%20e3_filament";
 
 static void poll_once(void) {
@@ -529,7 +551,11 @@ static void poll_once(void) {
     g_state.pexc_code = (int)num(pe, "code", 0);
   }
   cJSON *ms = obj(st, "machine_state_manager");
-  const char *mst = str(ms, "main_state"), *mac = str(ms, "action_code");
+  const char *mst = state_name(ms, "main_state", false), *mac = state_name(ms, "action_code", true);
+  cJSON *mp = obj(obj(st, "bed_mesh"), "progress");
+  g_state.mesh_point = (int)num(mp, "current_point", 0);
+  g_state.mesh_total = (int)num(mp, "total_points", 0);
+  g_state.mesh_preheat_left = (float)num(mp, "preheat_remaining_time", 0);
   snprintf(g_state.main_state, sizeof g_state.main_state, "%s", mst ? mst : "");
   snprintf(g_state.action_code, sizeof g_state.action_code, "%s", mac ? mac : "");
   memset(g_state.feed, 0, sizeof g_state.feed);
