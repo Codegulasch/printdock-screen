@@ -44,8 +44,13 @@ typedef struct {
   uint32_t farbe[16];             // Farben aus dem Slicer
   bool duese;                     // Düse ist über dem Teil …
   float dx, dy;                   // … an dieser Stelle im Bild
+  float x0, y0, x1, y1, hoehe;    // Ausdehnung des Teils in mm, ohne Turm
+  float gx0, gy0, gx1, gy1;       // alles Gedruckte, mit Turm und Rand
 } sz_info_t;
 void sz_zeige(const char *path, int number, bool fertig); // path "" = nichts mehr zeigen
+int sz_minuten(int number);       // vom aktuellen Stand bis zum Beginn dieser Schicht laut Slicer (M73), -1 = unbekannt
+void sz_bett(int waerme);         // 0 kalt … 8 heiß, färbt die Platte, solange noch nichts gedruckt ist
+void sz_dunkel(bool an);          // dunkler Hintergrund für die Ruhe-Anzeige
 void sz_ruhe(bool an);            // Startseite ist nicht zu sehen: nichts abfragen, nichts zeichnen
 void sz_info(sz_info_t *out);
 bool sz_bild(uint32_t *dst);      // SZ_W × SZ_H, ARGB8888

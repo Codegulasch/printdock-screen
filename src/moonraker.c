@@ -351,11 +351,11 @@ static void dump_objects(cJSON *status) {
 static const char *QUERY =
   "/printer/objects/query?webhooks&exclude_object&print_stats&virtual_sdcard&display_status&toolhead&fan"
   "&extruder&extruder1&extruder2&extruder3&heater_bed&print_task_config&filament_detect&led%20cavity_led"
-  "&gcode_move&bed_mesh=progress&machine_state_manager&filament_feed%20left&filament_feed%20right&exception_manager"
+  "&phase_stepping_calibrate&gcode_move&bed_mesh=progress&machine_state_manager&filament_feed%20left&filament_feed%20right&exception_manager"
   "&gcode_macro%20SET_PRINT_STATS_INFO&auto_screws_tilt_adjust&defect_detection&filament_motion_sensor%20e0_filament&filament_motion_sensor%20e1_filament&filament_motion_sensor%20e2_filament&filament_motion_sensor%20e3_filament";
 
 static void poll_once(void) {
-  char url[1024];
+  char url[1400];
   snprintf(url, sizeof url, "%s%s", g_base, QUERY);
   http_res_t r = http_request("GET", url, NULL, NULL, 3000);
   cJSON *o = r.status == 200 ? cJSON_Parse(r.body) : NULL;
@@ -461,12 +461,30 @@ static void poll_once(void) {
   g_state.pref_end_led_off = cJSON_IsTrue(obj(tc, "end_led_turn_off"));
   const char *sen = str(tc, "filament_entangle_sen");
   snprintf(g_state.pref_entangle_sen, sizeof g_state.pref_entangle_sen, "%s", sen ? sen : "medium");
+  cJSON *mt = obj(tc, "extruder_map_table");
+  g_state.nmap = 0;
+  for (int i = 0; i < 16 && i < cJSON_GetArraySize(mt); i++) {
+    int t = cJSON_GetArrayItem(mt, i)->valueint;
+    g_state.map[g_state.nmap++] = t >= 0 && t < PDS_TOOLS ? t : 0;
+  }
+  cJSON *ph = obj(st, "phase_stepping_calibrate");
+  g_state.vib = !obj(ph, "calibration_valid") ? -1 : !cJSON_IsTrue(obj(ph, "calibration_valid")) ? 0 : cJSON_IsTrue(obj(ph, "auto_enable")) ? 2 : 1;
   cJSON *eu = obj(tc, "end_unload_filament");
   for (int i = 0; i < PDS_TOOLS; i++) g_state.pref_end_unload[i] = cJSON_IsTrue(cJSON_GetArrayItem(eu, i));
   for (int t = 0; t < PDS_TOOLS; t++) {
     char k[40];
     snprintf(k, sizeof k, t ? "extruder%d" : "extruder", t);
     g_state.nozzle[t] = (float)num(obj(st, k), "nozzle_diameter", 0);
+    {
+      cJSON *x = obj(st, k);
+      const char *vt = str(x, "nozzle_volume_type");
+      g_state.highflow[t] = vt && !strcmp(vt, "high_flow");
+      g_state.kopf[t].ok = obj(x, "switch_count") != NULL;
+      g_state.kopf[t].wechsel = (int)num(x, "switch_count", 0);
+      g_state.kopf[t].seit = g_state.kopf[t].wechsel - (int)num(x, "last_maintenance_count", 0);
+      g_state.kopf[t].wieder = (int)num(x, "retry_count", 0);
+      g_state.kopf[t].fehler = (int)num(x, "error_count", 0);
+    }
     snprintf(k, sizeof k, "filament_motion_sensor e%d_filament", t);
     cJSON *ms = obj(st, k);
     g_state.runout[t] = ms && cJSON_IsTrue(obj(ms, "enabled")) && cJSON_IsFalse(obj(ms, "filament_detected"));

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.1
+
+- **Jeder Zustand mit eigener Ansicht:** Beim Aufheizen färbt sich das Bett, und das Ziel steht groß da. In der Pause steht der Grund als Überschrift, bei einer Störung markiert ein Ring die Stelle, an der der Druck steht. Fertige Drucke zeigen das ganze Teil mit Druckzeit; die eigene Karte „Druck fertig“ entfällt.
+- **Abkühlen nach dem Druck:** Bett-Temperatur und Hinweis, sobald sich das Teil abnehmen lässt.
+- **Zeit bis zum nächsten Farbwechsel und zur nächsten Pause**, aus den Restzeiten des Slicers.
+- Die Zuordnung der Köpfe kommt jetzt aus der Firmware. Spulenwarnung und Kopfnummern stimmen damit auch bei Drucken, die nicht am Display gestartet wurden.
+
 ## 0.13.0
 
 - **Neue Startseite im Druck:** Das Teil wächst räumlich mit, Schicht für Schicht in den Farben aus dem Slicer; was noch kommt, ist blass. Der Druckkopf zeigt, wo gerade gedruckt wird. Bis die Datei gelesen ist, steht das Vorschaubild da.

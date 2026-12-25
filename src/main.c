@@ -333,7 +333,7 @@ static int run_sim(const char *dir) {
     { PAGE_START, 3, "57-druck-anpassen", 0 }, { PAGE_MAINT, -1, "58-wartung", 1 },    { PAGE_SETTINGS, -1, "59-einstellungen", 1 },
     { PAGE_JOBS, 6, "60-druck-vorbereiten", 1 }, { PAGE_START, 7, "61-meldung", 0 },
     { PAGE_START, 8, "62-pause-filament", 0 }, { PAGE_START, 9, "63-kamera", 0 },
-    { PAGE_START, 13, "64-teil-ueberspringen", 0 }, { PAGE_START, 14, "65-druck-fertig", 1 }, { PAGE_START, 15, "66-bildschirmschoner", 0 },
+    { PAGE_START, 13, "64-teil-ueberspringen", 0 }, { PAGE_START, 14, "65-druck-fertig", 0 }, { PAGE_START, 15, "66-bildschirmschoner", 0 },
     { PAGE_SETTINGS, 16, "67-update", 1 },
     { PAGE_MAINT, 17, "68-platte-abnehmen", 1 }, { PAGE_MAINT, 18, "69-platte-auflegen", 1 },
     { PAGE_MAINT, 19, "70-bettschrauben", 1 }, { PAGE_MAINT, 20, "71-bettschraube-passt", 1 }, { PAGE_SETTINGS, 21, "72-ki-ueberwachung", 1 },
@@ -356,7 +356,7 @@ static int run_sim(const char *dir) {
     { PAGE_FILAMENT, 51, "93-spule-tpu", 1 },
     { PAGE_FILAMENT, 52, "94-spule-weiterdrucken", 1 },
     { PAGE_FILAMENT, 53, "95-spule-spuelen", 1 },
-    { PAGE_START, 70, "b1-start-druck", 0 }, { PAGE_START, 71, "b2-start-bereit", 1 }, { PAGE_START, 72, "b3-vorheizen", 1 }, { PAGE_START, 73, "b4-spule-knapp", 0 }, { PAGE_START, 74, "b5-start-ohne-printdock", 1 },
+    { PAGE_START, 70, "b1-start-druck", 0 }, { PAGE_START, 71, "b2-start-bereit", 1 }, { PAGE_START, 72, "b3-vorheizen", 1 }, { PAGE_START, 73, "b4-spule-knapp", 0 }, { PAGE_START, 75, "b6-heizt-auf", 0 }, { PAGE_START, 76, "b7-pause-hinweis", 0 }, { PAGE_START, 77, "b8-stoerung", 0 }, { PAGE_START, 74, "b5-start-ohne-printdock", 1 },
     { PAGE_JOBS, 54, "96-vorbereiten-pause", 1 }, { PAGE_JOBS, 55, "97-pause-schicht-waehlen", 1 },
     { PAGE_MAINT, 56, "98-laeuft-heizt", 1 }, { PAGE_MAINT, 57, "99-laeuft-messen", 1 },
   };

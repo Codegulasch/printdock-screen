@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define PDS_VERSION "0.13.0"
+#define PDS_VERSION "0.13.1"
 #define PDS_TOOLS 4
 
 typedef enum { KLIPPY_UNKNOWN, KLIPPY_READY, KLIPPY_STARTUP, KLIPPY_SHUTDOWN, KLIPPY_ERROR, KLIPPY_OFFLINE } klippy_t;
@@ -77,6 +77,9 @@ typedef struct {
 
   heater_t ext[PDS_TOOLS];
   float nozzle[PDS_TOOLS]; // Düsendurchmesser, 0 = unbekannt
+  bool highflow[PDS_TOOLS];
+  struct { bool ok; int wechsel, seit, wieder, fehler; } kopf[PDS_TOOLS]; // Kopfwechsel gesamt und seit der Wartung, Wiederholungen, Fehler
+  int vib;                 // Vibrationsausgleich: -1 kennt die Firmware nicht, 0 nicht eingemessen, 1 eingemessen, 2 aktiv
   heater_t bed;
   int active_tool;         // -1 unbekannt
   bool homed_xyz;
@@ -95,6 +98,7 @@ typedef struct {
   bool pref_replenish, pref_replenish_any_color, pref_entangle, pref_end_led_off;
   char pref_entangle_sen[8];  // low, medium, high
   bool pref_end_unload[PDS_TOOLS];
+  int map[16], nmap;          // welcher Kopf druckt Filament i der Datei (extruder_map_table), nmap 0 = unbekannt
   bool pl_valid;              // Druck nach Stromausfall fortsetzbar
   int nexc;
   exc_t exc[4];

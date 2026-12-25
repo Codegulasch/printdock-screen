@@ -32,6 +32,7 @@ typedef struct {
   long off;      // Anfang im G-Code
   int number;
   float z;
+  int16_t rest;  // Minuten bis zum Ende laut Slicer (M73 R), -1 unbekannt
   uint8_t main;  // Filament mit dem meisten Material in dieser Schicht
   pst_t st;      // Zustand am Anfang
 } layer_t;
@@ -75,12 +76,15 @@ static struct {
 static struct {            // Wunsch der Startseite
   char path[160];
   int number;
-  bool fertig, dirty, ruhe;
+  bool fertig, dirty, ruhe, dunkel;
+  int waerme;
   uint32_t gen;            // steigt mit jeder neuen Datei
 } Z;
 static gv_info_t I;        // unter lk
 static int *nums;          // Schichtnummern für die Oberfläche (unter lk)
 static int nnums;
+static struct { int number, rest; } *zeiten; // für sz_minuten (unter lk)
+static int nzeiten;
 static struct { float cx, cy, sc; } V = { GV_BED / 2, GV_BED / 2, GV_PX / GV_BED }; // Ausschnitt (unter lk geschrieben)
 static uint32_t pub[GV_PX * GV_PX]; // unter lk
 static uint32_t img[GV_PX * GV_PX]; // nur im Thread
@@ -206,6 +210,7 @@ static bool full_path(const char *rel, char *out, size_t n) {
   return true;
 }
 
+static int m73 = -1; // letzte Restzeit aus M73
 static layer_t *cur_l; // Schicht, die der Leser gerade füllt
 static float len_t[16]; // Weg je Filament in cur_l
 static void emit_index(const pst_t *s, double x, double y) {
@@ -233,7 +238,7 @@ static void add_layer(long off, int number, const pst_t *st) {
     F.l = q;
     F.cap = cap;
   }
-  F.l[F.n] = (layer_t){ .off = off, .number = number, .z = -1, .main = st->tool & 15, .st = *st };
+  F.l[F.n] = (layer_t){ .off = off, .number = number, .z = -1, .rest = (int16_t)m73, .main = st->tool & 15, .st = *st };
   memset(len_t, 0, sizeof len_t);
   cur_l = &F.l[F.n++];
 }
@@ -277,6 +282,7 @@ static bool index_file(const char *rel, uint32_t gen) {
   F.sx0 = F.sy0 = 1e9f;
   L.idx = -1;
   cur_l = NULL;
+  m73 = -1;
   static char buf[1 << 18];
   size_t have = 0;
   long base = 0;          // Dateiposition von buf[0]
@@ -313,6 +319,10 @@ static bool index_file(const char *rel, uint32_t gen) {
           zc = (float)fnum(&q);
           if (!macro && cur_l) cur_l->z = zc;
         } else if (!strncmp(p, "; filament_colour =", 19) || (!F.ncolor && !strncmp(p, "; extruder_colour =", 19))) read_colors(p);
+      } else if (*p == 'M' && !strncmp(p, "M73 ", 4)) {
+        const char *q = strstr(p, " R");
+        if (q) m73 = atoi(q + 2);
+        if (cur_l && cur_l->rest < 0) cur_l->rest = (int16_t)(m73 > 32000 ? 32000 : m73);
       } else if (*p == 'S') {
         const char *q = !strncmp(p, "SET_PRINT_STATS_INFO", 20) ? strstr(p, "CURRENT_LAYER=") : NULL;
         if (q) {
@@ -721,7 +731,8 @@ void mesh_draw(const mesh_t *m, uint32_t *out, int size) {
 #define C30 0.8660254f
 static struct {
   uint32_t gen;                   // Datei, zu der das Bild gehört
-  bool ok;
+  bool ok, dunkel;
+  int waerme;
   uint32_t *fest, *neu;
   uint16_t *oben;
   uint8_t *ton;
@@ -753,12 +764,13 @@ static void platte(void) {
   const float o[4][2] = { { sx(a, d), sy(a, d, 0) }, { sx(b, d), sy(b, d, 0) }, { sx(b, c), sy(b, c, 0) }, { sx(a, c), sy(a, c, 0) } };
   const float l[4][2] = { { o[3][0], o[3][1] }, { o[2][0], o[2][1] }, { o[2][0], o[2][1] + h }, { o[3][0], o[3][1] + h } };
   const float r[4][2] = { { o[2][0], o[2][1] }, { o[1][0], o[1][1] }, { o[1][0], o[1][1] + h }, { o[2][0], o[2][1] + h } };
-  viereck(l, 0x3A3F3C);
-  viereck(r, 0x282B29);
-  viereck(o, 0x6D716E);
+  int w8 = B.waerme * 24;
+  viereck(l, mix(0x3A3F3C, 0x9A4A22, w8));
+  viereck(r, mix(0x282B29, 0x6E3216, w8));
+  viereck(o, mix(0x6D716E, 0xC4622D, w8));
   float w = fmaxf(b - a, d - c), st = w > 120 ? 20 : w > 50 ? 10 : 5; // Raster in mm
-  for (float x = a + st; x < b; x += st) line(sx(x, c), sy(x, c, 0), sx(x, d), sy(x, d, 0), 0.5f, 0x7B7F7C);
-  for (float y = c + st; y < d; y += st) line(sx(a, y), sy(a, y, 0), sx(b, y), sy(b, y, 0), 0.5f, 0x7B7F7C);
+  for (float x = a + st; x < b; x += st) line(sx(x, c), sy(x, c, 0), sx(x, d), sy(x, d, 0), 0.5f, mix(0x7B7F7C, 0xD28A63, w8));
+  for (float y = c + st; y < d; y += st) line(sx(a, y), sy(a, y, 0), sx(b, y), sy(b, y, 0), 0.5f, mix(0x7B7F7C, 0xD28A63, w8));
 }
 static uint32_t ton_farbe(uint32_t c, float seite, bool deck) { // Deckfläche heller, rechte Seite dunkler
   int l = lum(c);
@@ -803,6 +815,14 @@ static bool sz_lesen(const char *path, uint32_t gen) {
   sz_laeuft = false;
   return r;
 }
+static void sz_grund(void) { // Hintergrund, oben heller, und Platte
+  for (int y = 0; y < SH_; y++) {
+    uint32_t c = B.dunkel ? 0x0E0C0B : mix(0xFAFBF9, 0xDDE0DB, y * 256 / SH_);
+    for (int x = 0; x < SW; x++) B.fest[y * SW + x] = c;
+  }
+  ziel = B.fest;
+  platte();
+}
 static bool sz_anfang(void) {
   if (!B.fest) {
     B.fest = malloc(SW * SH_ * 4);
@@ -831,13 +851,8 @@ static bool sz_anfang(void) {
       if (B.nstufe) B.hoch = fmaxf(B.hoch, fminf(F.l[i].z - letzte, 3 * schritt));
       B.stufe[B.nstufe++] = i, letzte = F.l[i].z;
     }
-  for (int y = 0; y < SH_; y++) { // Hintergrund, oben heller
-    uint32_t c = mix(0xFAFBF9, 0xDDE0DB, y * 256 / SH_);
-    for (int x = 0; x < SW; x++) B.fest[y * SW + x] = c;
-  }
   memset(B.oben, 0, SW * SH_ * 2);
-  ziel = B.fest;
-  platte();
+  sz_grund();
   B.bis = -1;
   return true;
 }
@@ -858,6 +873,16 @@ static void sz_raus(int idx, bool fertig) {
   pthread_mutex_lock(&lk);
   memcpy(spub, aus, sizeof spub);
   sz_streifen(&SI_);
+  SI_.x0 = F.sx0, SI_.y0 = F.sy0, SI_.x1 = F.sx1, SI_.y1 = F.sy1;
+  SI_.gx0 = F.bx0, SI_.gy0 = F.by0, SI_.gx1 = F.bx1, SI_.gy1 = F.by1;
+  SI_.hoehe = 0;
+  for (int i = 0; i < F.n; i++) SI_.hoehe = fmaxf(SI_.hoehe, F.l[i].z);
+  if (nzeiten != F.n || !zeiten || zeiten[0].rest != F.l[0].rest || zeiten[F.n - 1].rest != F.l[F.n - 1].rest) {
+    free(zeiten);
+    zeiten = malloc((size_t)F.n * sizeof *zeiten);
+    nzeiten = zeiten ? F.n : 0;
+    for (int i = 0; i < nzeiten; i++) zeiten[i].number = F.l[i].number, zeiten[i].rest = F.l[i].rest;
+  }
   SI_.ok = true;
   SI_.n = F.n;
   SI_.idx = idx;
@@ -869,8 +894,8 @@ static void sz_raus(int idx, bool fertig) {
   pthread_mutex_unlock(&lk);
 }
 // Auf den Stand der Schicht „number“ bringen; false = abgebrochen oder nicht möglich
-static bool sz_zeichnen(const char *path, uint32_t gen, int number, bool fertig) {
-  bool neu = !B.ok || B.gen != gen;
+static bool sz_zeichnen(const char *path, uint32_t gen, int number, bool fertig, int waerme, bool dunkel) {
+  bool neu = !B.ok || B.gen != gen || B.dunkel != dunkel;
   if (!sz_lesen(path, gen)) return false;
   int idx = 0;
   for (int i = 0; i < F.n; i++)
@@ -880,6 +905,12 @@ static bool sz_zeichnen(const char *path, uint32_t gen, int number, bool fertig)
   if (leer) idx = -1;
   bool ok = true;
   zw = SW, zh = SH_;
+  if (idx >= 0) waerme = 0; // sobald gedruckt wird, bleibt die Platte dunkel
+  bool warm = waerme != B.waerme;
+  B.waerme = waerme;
+  B.dunkel = dunkel;
+  if (warm && !neu && idx < 0 && B.bis < 0) sz_grund();
+  else if (warm) neu = true;
   if (neu || idx < B.bis) {
     B.ok = false;
     if (!sz_anfang()) ok = false;
@@ -951,7 +982,8 @@ static void *worker(void *arg) {
     snprintf(zp, sizeof zp, "%s", open || Z.ruhe ? "" : Z.path);
     int zn = Z.number;
     uint32_t zg = Z.gen;
-    bool zd = Z.dirty && zp[0], zf = Z.fertig;
+    bool zd = Z.dirty && zp[0], zf = Z.fertig, zdk = Z.dunkel;
+    int zwm = Z.waerme;
     if (zd) Z.dirty = false;
     pthread_mutex_unlock(&lk);
 
@@ -990,7 +1022,7 @@ static void *worker(void *arg) {
     }
     if (!open) {
     szene:
-      if (zd && zg != kaputt && !sz_zeichnen(zp, zg, zn, zf)) { // nur durch eine geöffnete Ansicht unterbrochen: später noch einmal
+      if (zd && zg != kaputt && !sz_zeichnen(zp, zg, zn, zf, zwm, zdk)) { // nur durch eine geöffnete Ansicht unterbrochen: später noch einmal
         pthread_mutex_lock(&lk);
         if (Z.gen == zg) {
           if (R.open) Z.dirty = true;
@@ -1078,6 +1110,29 @@ void sz_zeige(const char *path, int number, bool fertig) {
     Z.number = number;
     Z.fertig = fertig;
   });
+}
+void sz_bett(int waerme) {
+  bool gleich;
+  READ(gleich = Z.waerme == waerme);
+  if (!gleich) LOCKED({ Z.waerme = waerme; if (Z.number <= 0 && !Z.fertig) Z.dirty = true; });
+}
+void sz_dunkel(bool an) {
+  bool gleich;
+  READ(gleich = Z.dunkel == an);
+  if (!gleich) LOCKED({ Z.dunkel = an; Z.dirty = true; });
+}
+int sz_minuten(int number) {
+  int r = -1;
+  READ({
+    int jetzt = SI_.idx < 0 ? 0 : SI_.idx;
+    if (SI_.ok && jetzt < nzeiten && zeiten[jetzt].rest >= 0)
+      for (int i = jetzt; i < nzeiten; i++)
+        if (zeiten[i].number >= number && zeiten[i].rest >= 0) {
+          r = zeiten[jetzt].rest - zeiten[i].rest;
+          break;
+        }
+  });
+  return r < 0 ? -1 : r;
 }
 void sz_ruhe(bool an) {
   bool gleich;

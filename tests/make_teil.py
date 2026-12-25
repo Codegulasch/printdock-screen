@@ -24,7 +24,7 @@ def rect(x, y, a, b, holes=(), solid=True):
 X, Y, B, T = 75, 90, 120, 75  # Platte; hinten steht die Wand
 for n in range(1, N+1):
     z = n*.4
-    W(f";LAYER_CHANGE\n;Z:{z:.2f}\nG1 Z{z:.2f}\nSET_PRINT_STATS_INFO CURRENT_LAYER={n}\nT{1 if N*.66 < n <= N*.77 else 0}\n")
+    W(f"M73 P{int(100*n/N)} R{round(222*(1-(n-1)/N))}\n;LAYER_CHANGE\n;Z:{z:.2f}\nG1 Z{z:.2f}\nSET_PRINT_STATS_INFO CURRENT_LAYER={n}\nT{1 if N*.66 < n <= N*.77 else 0}\n")
     if n <= 30: rect(X, Y, B, T, ((X+45, Y+27, 6), (X+75, Y+27, 6)), n < 4 or n > 27); continue
     rect(X, Y+T-14, B, 14, solid=n > N-3)
     t = 58*(1-(z-12)/76)
