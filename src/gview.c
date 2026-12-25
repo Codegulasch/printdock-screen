@@ -884,6 +884,7 @@ static void sz_raus(int idx, bool fertig) {
     for (int i = 0; i < nzeiten; i++) zeiten[i].number = F.l[i].number, zeiten[i].rest = F.l[i].rest;
   }
   SI_.ok = true;
+  SI_.dunkel = B.dunkel;
   SI_.n = F.n;
   SI_.idx = idx;
   // nächster Farbwechsel

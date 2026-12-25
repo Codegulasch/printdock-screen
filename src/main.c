@@ -252,6 +252,12 @@ static int run_flow(const char *url) {
   lv_display_t *d = display_sim_create(480, 320);
   (void)d;
   ui_create();
+  if (getenv("PDS_KOMFORT")) { // geplanter Start, leise, Stromausfall – ohne Drucker
+    sim_state(1);
+    int ok = ui_komfort_test();
+    puts(ok ? "FERTIG" : "FEHLER");
+    return !ok;
+  }
   mr_start(url, "");
   for (int i = 0; i < 40; i++) pump(50), ui_update(false);
   if (getenv("PDS_BUSY")) { // Anzeige „läuft gerade“
@@ -358,6 +364,7 @@ static int run_sim(const char *dir) {
     { PAGE_FILAMENT, 52, "94-spule-weiterdrucken", 1 },
     { PAGE_FILAMENT, 53, "95-spule-spuelen", 1 },
     { PAGE_START, 70, "b1-start-druck", 0 }, { PAGE_START, 71, "b2-start-bereit", 1 }, { PAGE_START, 72, "b3-vorheizen", 1 }, { PAGE_START, 73, "b4-spule-knapp", 0 }, { PAGE_JOBS, 80, "b9-datei-passt-nicht", 1 }, { PAGE_JOBS, 78, "c1-platte-frei", 1 }, { PAGE_START, 79, "c2-erste-schicht", 0 }, { PAGE_MAINT, 81, "c3-koepfe", 1 }, { PAGE_MAINT, 82, "c4-anleitungen", 1 }, { PAGE_MAINT, 83, "c5-was-ist-los", 1 }, { PAGE_MAINT, 84, "c6-hilfe-haengt", 1 }, { PAGE_MAINT, 85, "c7-duese-kuehlt", 1 }, { PAGE_MAINT, 86, "c8-duese-abnehmen", 1 }, { PAGE_MAINT, 87, "c9-duese-eintragen", 1 }, { PAGE_MAINT, 88, "d1-cold-pull", 1 },
+    { PAGE_JOBS, 89, "d2-spaeter-starten", 1 }, { PAGE_START, 90, "d3-geplant", 1 }, { PAGE_START, 91, "d4-stromausfall", 1 },
     { PAGE_START, 75, "b6-heizt-auf", 0 }, { PAGE_START, 76, "b7-pause-hinweis", 0 }, { PAGE_START, 77, "b8-stoerung", 0 }, { PAGE_START, 74, "b5-start-ohne-printdock", 1 },
     { PAGE_JOBS, 54, "96-vorbereiten-pause", 1 }, { PAGE_JOBS, 55, "97-pause-schicht-waehlen", 1 },
     { PAGE_MAINT, 56, "98-laeuft-heizt", 1 }, { PAGE_MAINT, 57, "99-laeuft-messen", 1 },

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.0
+
+- **Später starten:** Beim Vorbereiten eine Uhrzeit wählen. Vorher bestätigst du mit Kamerabild, dass die Platte frei ist. Läuft bis dahin etwas anderes, ist ein Kopf leer oder meldet der U1 ein Problem, fällt der Start aus, und das Display sagt warum. Der Plan gilt bis zum Neustart des Displays.
+- **Ruhe-Anzeige** zeigt das Teil räumlich, es wächst mit.
+- **Leise drucken:** halbes Tempo, von Hand unter „Anpassen“ oder nach Uhrzeit in den Einstellungen. Ein von Hand geändertes Tempo bleibt unangetastet.
+- **Nach Stromausfall von selbst weiter:** abschaltbar und ab Werk aus. Nur solange das Bett noch mindestens 45 °C hat, nach zwei Minuten Wartezeit. Sonst fragt der Screen und nennt die Temperatur des Betts.
+
 ## 0.15.0
 
 - **Köpfe:** Übersicht unter Wartung mit Düse, Kopfwechseln seit der letzten Wartung, Fehlgriffen und geschätztem Verschleiß je Düse. Raues Material zählt mehrfach.

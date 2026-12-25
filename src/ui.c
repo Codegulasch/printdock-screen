@@ -359,6 +359,11 @@ static struct {
 } OV;
 static bool ly_pickmode;
 static void prep_back(void);
+static void sp_open_cb(lv_event_t *e);
+static bool sp_plan(char *name, size_t n, char *wann, size_t w, float *dauer);
+static void sp_absagen(const char *grund);
+static void leise_hand_cb(lv_event_t *e);
+static bool leise_hand(void);
 static void do_shutdown(void);
 static void koepfe_open(lv_event_t *e);
 static void platte_frei(confirm_cb_t ja, confirm_cb_t zurueck);
@@ -578,9 +583,9 @@ static struct {
   lv_obj_t *bett;
   bild_t *b_bett;
   uint32_t bett_farbe;
-  lv_obj_t *idle_vor, *idle_title, *idle_sub, *idle_go, *idle_dot, *idle_mat, *heute, *danach;
+  lv_obj_t *idle_vor, *idle_title, *idle_sub, *idle_go, *idle_ab, *idle_dot, *idle_mat, *heute, *danach;
   char go_id[48], go_path[200], go_name[120];
-  bool wartung;
+  bool wartung, geplant;
   // Köpfe und Bett (in beiden Zuständen)
   lv_obj_t *t_card[2][5], *t_val[2][5], *t_lbl[2][5], *t_sub[2][5];
   bild_t *t_b[2][5];
@@ -1199,6 +1204,8 @@ static void tune_open(lv_event_t *e) {
     lv_obj_set_flex_grow(button(rw, "Schichten ansehen", B_NORMAL, layers_print_cb, NULL), 1);
     lv_obj_set_flex_grow(button(rw, t, B_NORMAL, pl_open, NULL), 1);
   }
+  lv_obj_t *lb = button(b, leise_hand() ? "Leise: an" : "Leise: aus", B_NORMAL, leise_hand_cb, NULL);
+  lv_obj_set_size(lb, lv_pct(100), 40);
   for (int i = 0; i < TU_N; i++) {
     lv_obj_t *c = card(b);
     lv_obj_set_size(c, lv_pct(100), 44);
@@ -1400,6 +1407,9 @@ static void page_start(lv_obj_t *p) {
   S.idle_go = button(ic, "Starten", B_GO, start_go_cb, NULL);
   lv_obj_set_pos(S.idle_go, 162, 64);
   lv_obj_set_size(S.idle_go, 130, 44);
+  S.idle_ab = button(ic, "Absagen", B_RED, start_go_cb, NULL);
+  lv_obj_set_pos(S.idle_ab, 162, 64);
+  lv_obj_set_size(S.idle_ab, 130, 44);
   S.idle_dot = box(ic);
   lv_obj_set_pos(S.idle_dot, 302, 71);
   lv_obj_set_size(S.idle_dot, 12, 12);
@@ -1517,6 +1527,7 @@ static void koepfe_zeigen(int set, const state_t *st, int knapp, bool stoerung) 
 }
 // Räumliches Bild; solange es fehlt das Vorschaubild, ohne das die Spule, von der gerade gedruckt wird
 static void druck_bild(const state_t *st, const sz_info_t *z, const slot_t *sl, int rest_g) {
+  if (z->ok && z->dunkel) return; // gehört der Ruhe-Anzeige, das helle kommt gleich
   if (z->ok) {
     if (!S.raum || S.sz_seq != z->seq) {
       sz_bild(bild_punkte(S.b));
@@ -1856,6 +1867,21 @@ static void update_start(const state_t *st) {
     lv_obj_set_height(S.idle_sub, was ? 16 : 34);
     show(S.idle_go, was);
     btn_text(S.idle_go, j ? "Starten" : "Vorbereiten");
+    char pn[96], pw[40];
+    float pd = 0;
+    S.geplant = sp_plan(pn, sizeof pn, pw, sizeof pw, &pd);
+    if (S.geplant) { // ein geplanter Druck geht vor
+      lv_label_set_text_fmt(S.idle_vor, "Startet %s", pw);
+      lv_obj_set_style_text_color(S.idle_vor, C(C_AKZENT), 0);
+      lv_label_set_text(S.idle_title, pn);
+      char d[24];
+      fmt_dur(d, sizeof d, pd);
+      lv_label_set_text_fmt(S.idle_sub, "Dauert %s. Platte frei lassen!", d);
+      show(S.idle_go, false);
+      j = NULL, g = 0;
+      f = NULL;
+    }
+    show(S.idle_ab, S.geplant);
     show(S.idle_dot, j && j->ncolors > 0);
     if (j && j->ncolors > 0) lv_obj_set_style_bg_color(S.idle_dot, C(j->colors[0]), 0);
     lv_obj_set_x(S.idle_mat, j && j->ncolors > 0 ? 320 : 302);
@@ -1923,7 +1949,10 @@ static void start_naechst_cb(lv_event_t *e) {
   pd_start_cb(e);
 }
 static void start_go_cb(lv_event_t *e) {
-  if (S.go_id[0]) {
+  if (S.geplant) {
+    sp_absagen(NULL);
+    ui_update(true);
+  } else if (S.go_id[0]) {
     snprintf(act_id, sizeof act_id, "%s", S.go_id);
     pd_start_cb(e);
   } else if (S.go_path[0]) prep_open(S.go_path, S.go_name);
@@ -2490,6 +2519,7 @@ static void prep_start_cb(lv_event_t *e) {
   if (PR.schwer) confirm_ex("Trotzdem drucken?", PR.schwer_text, "Trotzdem drucken", B_RED, prep_start_frei, "Zurück", NULL);
   else prep_start_frei();
 }
+static int druck_starts; // für den Test
 static void prep_start_do(void) {
   if (!PR.ji || !printer_ready()) {
     toast("Der Drucker ist gerade nicht bereit");
@@ -2541,6 +2571,7 @@ static void prep_start_do(void) {
   // vorher setzen: die Pause gilt auch für die ersten Schichten; „keine“ räumt einen alten Rest weg
   mr_gcode("SET_PAUSE_AT_LAYER ENABLE=%d LAYER=%d", PR.pause > 0, PR.pause);
   pds_log("start: %s (Pause %d)", g, PR.pause);
+  druck_starts++;
   mr_gcode_tag(TAG_PRINT, "%s", g);
   ov_close(NULL);
   toast("Druck startet …");
@@ -2674,8 +2705,11 @@ static void prep_frame(void) {
   lv_obj_t *b = ov_open(6, "Druck vorbereiten", true);
   label(b, "Datei wird gelesen …", &kz_13, C_MATT);
   PR.start = button(OV.foot, "Drucken", B_GO, prep_start_cb, NULL);
-  lv_obj_set_flex_grow(PR.start, 1);
+  lv_obj_set_flex_grow(PR.start, 2);
   enable(PR.start, false);
+  lv_obj_t *sp = button(OV.foot, "Später …", B_NORMAL, sp_open_cb, NULL);
+  lv_obj_set_flex_grow(sp, 1);
+  lv_obj_move_to_index(sp, 0);
 }
 static void prep_open(const char *path, const char *name) {
   if (!printer_ready()) {
@@ -3812,7 +3846,7 @@ static void update_control(const state_t *st) {
 // ---------------------------------------------------------------- Seite: Einstellungen
 
 static struct {
-  lv_obj_t *mr_val, *slider, *sleep_btn, *mode_btn, *night_btn, *pd_val, *info_val[4], *sys_btn[2], *upd_row, *upd_val;
+  lv_obj_t *mr_val, *slider, *sleep_btn, *mode_btn, *night_btn, *leise_btn, *pd_val, *info_val[4], *sys_btn[2], *upd_row, *upd_val;
   lv_obj_t *pref_sw[5], *sen_btn;
   lv_obj_t *fix_val;
   lv_obj_t *ai_box, *ai_sw[4], *ai_sen[3]; // Schalter 0 = gesamt, 1–3 wie state.ai
@@ -4044,6 +4078,10 @@ static void akzent_open(lv_event_t *e) {
   lv_obj_set_width(t, lv_pct(100));
   lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
 }
+static void pl_restore(void);
+static void pl_clear(void);
+#include "ui_komfort.inc"
+
 static void page_settings(lv_obj_t *p) {
   lv_obj_t *c = scroll_col(p, 6);
   lv_obj_set_height(c, lv_pct(100));
@@ -4106,6 +4144,21 @@ static void page_settings(lv_obj_t *p) {
   lv_obj_set_style_bg_color(asw, C(C_AKZENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
   if (g_cfg.alarm) lv_obj_add_state(asw, LV_STATE_CHECKED);
   lv_obj_add_event_cb(asw, alarm_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
+  r = set_row(c, "Leise drucken (halbes Tempo)");
+  lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(r, leise_zeit_cb, LV_EVENT_CLICKED, NULL);
+  E.leise_btn = label(r, "", &kz_12, C_MATT);
+  lv_obj_add_style(E.leise_btn, &st_chip, 0);
+  leise_text();
+  r = set_row(c, "Nach Stromausfall von selbst weiter");
+  lv_obj_t *psw = lv_switch_create(r);
+  lv_obj_set_size(psw, 46, 24);
+  lv_obj_set_style_bg_color(psw, C(C_LINIE), 0);
+  lv_obj_set_style_bg_color(psw, C(C_AKZENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
+  if (g_cfg.power_resume) lv_obj_add_state(psw, LV_STATE_CHECKED);
+  lv_obj_add_event_cb(psw, pl_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
+  lv_obj_t *ph = label(c, "Nur solange das Bett noch warm ist, nach zwei Minuten Wartezeit.", &kz_12, C_MATT);
+  lv_obj_set_width(ph, lv_pct(100));
   r = set_row(c, "Nach der ersten Schicht nachfragen");
   lv_obj_t *esw = lv_switch_create(r);
   lv_obj_set_size(esw, 46, 24);
@@ -5328,10 +5381,9 @@ static void u1_messages(const state_t *st) {
     return;
   }
   static bool pl_asked;
-  if (st->pl_valid && !pl_asked && st->klippy == KLIPPY_READY && st->job != JOB_PRINTING && st->job != JOB_PAUSED) {
+  if (st->pl_valid && !pl_asked && !dlg && st->klippy == KLIPPY_READY && st->job != JOB_PRINTING && st->job != JOB_PAUSED) {
     pl_asked = true;
-    confirm_ex("Druck fortsetzen?", "Der letzte Druck wurde unterbrochen (z. B. Stromausfall). Soll er an der Stelle weiterlaufen? Die Druckplatte nicht anfassen.", "Fortsetzen", B_GO,
-               pl_restore, "Verwerfen", pl_clear);
+    pl_fragen(st);
   }
 }
 
@@ -5546,6 +5598,7 @@ static void print_end_check(const state_t *st) {
 
 static int rest;
 static bool ansicht_ruht(void) { return rest != 0; }
+static bool saver_an(void);
 // ---------------------------------------------------------------- Läuft gerade: alles, was der U1 außerhalb eines Drucks tut
 static struct {
   lv_obj_t *root, *title, *step, *gross, *klein, *bar, *time, *stage[4], *bild;
@@ -5786,10 +5839,14 @@ void ui_update(bool force) {
   if (plant) sz_zeige(PR.path, 0, true);
   else sz_zeige(druck || liegt ? st.filename : "", st.layer, liegt);
   sz_bett(druck && st.layer < 1 && st.bed.temp > 30 ? LV_CLAMP(1, (int)((st.bed.temp - 26) / 4.5f), 8) : 0);
-  sz_ruhe(rest || (cur_page != PAGE_START && !plant));
+  sz_ruhe((rest && !saver_an()) || (!rest && cur_page != PAGE_START && !plant));
   erste_schicht(&st);
   vs_tick(&st);
   an_tick(&st);
+  sp_tick(&st);
+  leise_tick(&st);
+  pl_tick(&st);
+  sz_dunkel(saver_an());
   static uint32_t geholt;
   static job_t letzter = (job_t)-1;
   if (cur_page == PAGE_START && st.mr_online && (letzter != st.job || lv_tick_elaps(geholt) > 300000)) { // für „Heute“ und „Neueste Datei“
@@ -5817,8 +5874,11 @@ int ui_exit_request(void) { return exit_code; }
 static int rest;                  // 0 wach, sonst g_cfg.sleep_mode + 1 bzw. 3 (Nacht)
 static lv_obj_t *wake_catcher;    // fängt die erste Berührung ab (weckt nur, löst nichts aus)
 static struct {
-  lv_obj_t *root, *box, *pct, *state, *file, *line, *clock, *bar;
+  lv_obj_t *root, *box, *pct, *state, *file, *line, *clock, *bar, *bild;
+  bild_t *b;
+  uint32_t seq;
 } SV;
+static bool saver_an(void) { return SV.root != NULL; }
 static uint32_t rest_since;
 #define SAVER_AFTER_DIM_MS (10u * 60000u)
 static uint32_t last_bl_write;
@@ -5863,6 +5923,16 @@ static void saver_move(bool busy, time_t now) {
 }
 static void saver_update(const state_t *st) {
   if (!SV.root) return;
+  static sz_info_t z;
+  sz_info(&z);
+  bool teil = z.ok && z.dunkel && (st->job == JOB_PRINTING || st->job == JOB_PAUSED);
+  show(SV.bild, teil);
+  if (teil && z.seq != SV.seq) {
+    SV.seq = z.seq;
+    sz_bild(bild_punkte(SV.b));
+    lv_obj_invalidate(SV.bild);
+  }
+  lv_obj_set_style_margin_top(SV.bar, teil ? 34 : 6, 0);
   time_t now = time(NULL);
   struct tm tm;
   localtime_r(&now, &tm);
@@ -5933,6 +6003,10 @@ static void saver_open(void) {
   lv_label_set_long_mode(SV.file, LV_LABEL_LONG_DOT);
   lv_obj_set_width(SV.file, lv_pct(100));
   SV.line = label(SV.box, "", &kz_13, 0xA89C92);
+  SV.bild = bild_neu(SV.box, SZ_W, SZ_H, &SV.b); // das Teil wächst neben der Prozentzahl mit
+  lv_obj_add_flag(SV.bild, LV_OBJ_FLAG_IGNORE_LAYOUT);
+  lv_obj_set_pos(SV.bild, 194, -4);
+  show(SV.bild, false);
   lv_obj_set_style_margin_top(SV.bar, 6, 0);
   lv_obj_set_style_margin_top(SV.file, 12, 0);
   state_t st;
@@ -6161,6 +6235,7 @@ void ui_debug_open(int what) {
     state_unlock();
   } else if (what == 15) { // Bildschirmschoner
     rest_enter(2);
+    for (int i = 0; i < 25; i++) usleep(60000), lv_timer_handler(), ui_update(true), ui_sleep_tick();
   } else if (what == 16) { // Update bereit
     if (SP) snprintf(SP->update_ver, sizeof SP->update_ver, "0.6.1");
     update_tick();
@@ -6262,6 +6337,28 @@ void ui_debug_open(int what) {
     else if (what == 87) an_start("Düse wechseln", duese_schritte, N_VON(duese_schritte), 8, 1);
     else an_start("Cold Pull", cold_schritte, N_VON(cold_schritte), 4, 0);
     ui_update(true);
+  } else if (what >= 89 && what <= 91) { // später starten: Auswahl, geplant; Stromausfall
+    if (what == 91) {
+      g_cfg.power_resume = 1;
+      state_lock();
+      g_state.bed.temp = 52;
+      memcpy(&st, &g_state, sizeof st);
+      state_unlock();
+      pl_fragen(&st);
+      pl_lauf = false;
+      g_cfg.power_resume = 0;
+      return;
+    }
+    free(PR.ji);
+    PR.ji = calloc(1, sizeof *PR.ji);
+    PR.ji->ok = true;
+    PR.ji->est = 13320;
+    PR.schwer = false;
+    snprintf(PR.name, sizeof PR.name, "Halterung Werkbank v3");
+    sp_open_cb(NULL);
+    if (what == 90) ov_close(NULL), sp_merken();
+    ui_update(true);
+    if (what == 90) SPT.an = false;
   } else if (what == 28) { // Bettkarte
     static mesh_t m = { .ok = true, .name = "default", .nx = 7, .ny = 7 };
     for (int y = 0; y < 7; y++)
@@ -6401,6 +6498,89 @@ static jobinfo_t *test_jobinfo(void) {
   j->f[0].flow = 0.98f;
   return j;
 }
+// Test: geplanter Start, Leise-Modus, Stromausfall – alles, was ohne Zutun etwas auslöst
+int ui_komfort_test(void) {
+#define CHECK(c, t) do { bool ok_ = (c); printf("%s  %s\n", ok_ ? "ok  " : "FEHLT", t); bad += !ok_; } while (0)
+  int bad = 0;
+  state_t st;
+#define PLAN() do { while (dlg) dlg_close(NULL); free(PR.ji); PR.ji = test_jobinfo(); for (int i = 0; i < PR.ji->n; i++) PR.map[i] = 0; SPT.wahl = time(NULL) + 600; sp_merken(); state_lock(); g_state.job = JOB_IDLE; g_state.nexc = 0; for (int i = 0; i < 4; i++) g_state.slot[i].loaded = true; snprintf(g_state.main_state, sizeof g_state.main_state, "IDLE"); memcpy(&st, &g_state, sizeof st); state_unlock(); } while (0)
+  int n = druck_starts;
+  PLAN();
+  sp_tick(&st);
+  CHECK(SPT.an && druck_starts == n, "vor der Zeit passiert nichts");
+  SPT.wann = time(NULL) - 1;
+  sp_tick(&st);
+  CHECK(!SPT.an && druck_starts == n + 1, "zur Zeit startet er genau einmal");
+  sp_tick(&st);
+  CHECK(druck_starts == n + 1, "kein zweiter Start");
+  PLAN();
+  st.job = JOB_PRINTING;
+  sp_tick(&st);
+  st.job = JOB_COMPLETE;
+  SPT.wann = time(NULL) - 1;
+  sp_tick(&st);
+  CHECK(!SPT.an && druck_starts == n + 1, "anderer Druck dazwischen: Start fällt aus");
+  PLAN();
+  SPT.wann = time(NULL) - 1;
+  st.slot[0].loaded = false;
+  sp_tick(&st);
+  CHECK(!SPT.an && druck_starts == n + 1, "leerer Kopf: Start fällt aus");
+  PLAN();
+  SPT.wann = time(NULL) - 1;
+  snprintf(st.main_state, sizeof st.main_state, "BED_LEVELING");
+  sp_tick(&st);
+  CHECK(SPT.an && druck_starts == n + 1, "Drucker beschäftigt: wartet");
+  SPT.wann = time(NULL) - 1000;
+  sp_tick(&st);
+  CHECK(!SPT.an && druck_starts == n + 1, "nach 15 Minuten fällt er aus");
+  PLAN();
+  SPT.wann = time(NULL) - 1;
+  st.nexc = 1;
+  sp_tick(&st);
+  CHECK(!SPT.an && druck_starts == n + 1, "offene Störung: Start fällt aus");
+  while (dlg) dlg_close(NULL);
+
+  g_cfg.quiet_from = 0, g_cfg.quiet_to = 24;
+  st.job = JOB_PRINTING, st.layer = 0, st.speed_factor = 1;
+  leise_tick(&st);
+  CHECK(!LS.wirkt, "leise: wartet auf die erste Schicht");
+  st.layer = 1;
+  leise_tick(&st);
+  CHECK(LS.wirkt, "leise: ab Schicht 1");
+  LS.zuletzt = 0;
+  st.speed_factor = 0.8f;
+  leise_tick(&st);
+  CHECK(!LS.wirkt, "leise: von Hand geändertes Tempo bleibt");
+  leise_tick(&st);
+  CHECK(!LS.wirkt, "leise: greift nicht wieder ein");
+  st.job = JOB_COMPLETE;
+  leise_tick(&st);
+  g_cfg.quiet_from = g_cfg.quiet_to = -1;
+
+  st.pl_valid = true, st.klippy = KLIPPY_READY, st.job = JOB_IDLE;
+  g_cfg.power_resume = 1;
+  st.bed.temp = 30;
+  pl_fragen(&st);
+  CHECK(!pl_lauf, "Stromausfall, Bett kalt: fragt nur");
+  while (dlg) dlg_close(NULL);
+  st.bed.temp = 55;
+  pl_fragen(&st);
+  CHECK(pl_lauf, "Stromausfall, Bett warm: läuft an");
+  pl_tick(&st);
+  CHECK(pl_lauf, "wartet zwei Minuten");
+  st.bed.temp = 36;
+  pl_tick(&st);
+  CHECK(!pl_lauf && dlg, "Bett kühlt aus: fragt statt loszulegen");
+  while (dlg) dlg_close(NULL);
+  g_cfg.power_resume = 0;
+  pl_fragen(&st);
+  CHECK(!pl_lauf, "ausgeschaltet: fragt nur");
+  while (dlg) dlg_close(NULL);
+#undef PLAN
+#undef CHECK
+  return bad == 0;
+}
+
 int ui_pause_test(const char *file) {
 #define CHECK(c, t) do { bool ok_ = (c); printf("%s  %s\n", ok_ ? "ok  " : "FEHLT", t); bad += !ok_; } while (0)
   int bad = 0;

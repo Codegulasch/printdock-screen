@@ -37,6 +37,7 @@ bool gv_copy(uint32_t *dst, uint32_t *seq); // kopiert das Bild (GV_PX²), wenn 
 #define SZ_STREIFEN 400
 typedef struct {
   bool ok;                        // Bild ist fertig
+  bool dunkel;                    // für die Ruhe-Anzeige gezeichnet
   bool fehler;                    // Datei ohne lesbare Schichten
   uint32_t seq;                   // steigt mit jedem neuen Bild
   int n, idx;                     // Schichten, aktuelle (Index, -1 = noch keine)

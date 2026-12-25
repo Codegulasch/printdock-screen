@@ -17,6 +17,8 @@ typedef struct {
   int night_from, night_to; // nachts Display aus (Stunden), -1 = aus
   int accent;            // Akzentfarbe 0xRRGGBB, in der Datei als "#RRGGBB"
   int nozzle_change;     // Kopf (1–4), dessen Düse gerade gewechselt wird: nach dem Einschalten geht der Assistent weiter
+  int quiet_from, quiet_to; // leise drucken (Stunden), -1 = aus
+  int power_resume;      // nach Stromausfall von selbst weiter, solange das Bett noch warm ist
   int first_layer;       // nach der ersten Schicht Kamerabild zeigen und nachfragen
   int alarm;             // großer Alarm bei Störung und ungeplanter Pause
   char light_on[96];     // G-Code für Licht an (leer = Knopf ausblenden)

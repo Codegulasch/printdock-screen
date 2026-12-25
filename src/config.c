@@ -26,6 +26,7 @@ void config_defaults(void) {
   g_cfg.sleep_mode = 1;
   g_cfg.alarm = 1;
   g_cfg.first_layer = 1;
+  g_cfg.quiet_from = g_cfg.quiet_to = -1;
   g_cfg.accent = F_AKZENT_STANDARD;
   g_cfg.night_from = -1;
   g_cfg.night_to = -1;
@@ -83,6 +84,9 @@ bool config_load(const char *path) {
   jint(o, "sleep_mode", &g_cfg.sleep_mode);
   jint(o, "alarm", &g_cfg.alarm);
   jint(o, "nozzle_change", &g_cfg.nozzle_change);
+  jint(o, "quiet_from", &g_cfg.quiet_from);
+  jint(o, "quiet_to", &g_cfg.quiet_to);
+  jint(o, "power_resume", &g_cfg.power_resume);
   jint(o, "first_layer", &g_cfg.first_layer);
   char farbe[16] = "";
   jstr(o, "accent", farbe, sizeof farbe);
@@ -118,6 +122,9 @@ bool config_save(void) {
   cJSON_AddNumberToObject(o, "sleep_mode", g_cfg.sleep_mode);
   cJSON_AddNumberToObject(o, "alarm", g_cfg.alarm);
   cJSON_AddNumberToObject(o, "nozzle_change", g_cfg.nozzle_change);
+  cJSON_AddNumberToObject(o, "quiet_from", g_cfg.quiet_from);
+  cJSON_AddNumberToObject(o, "quiet_to", g_cfg.quiet_to);
+  cJSON_AddNumberToObject(o, "power_resume", g_cfg.power_resume);
   cJSON_AddNumberToObject(o, "first_layer", g_cfg.first_layer);
   char farbe[16];
   snprintf(farbe, sizeof farbe, "#%06X", (unsigned)g_cfg.accent & 0xFFFFFF);
