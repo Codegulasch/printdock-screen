@@ -213,6 +213,20 @@ static void zustand_zeigen(lv_obj_t *l, zustand_t z) {
   if (z == Z_KEIN) lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
   else lv_obj_remove_flag(l, LV_OBJ_FLAG_HIDDEN);
 }
+#define C_TEIL 0x8C948D // graue Druckerteile
+// Druckkopf; x, y: hintere obere Ecke, k: Kantenlänge
+static void zeichne_kopf(bild_t *b, float x, float y, float k, bool hot) {
+  float u = y + k + k * 1.15f; // vordere untere Ecke
+  pkt_t d[4] = { { x - k * .34f, u - k * .22f }, { x + k * .34f, u - k * .22f }, { x + k * .1f, u + k * .34f }, { x - k * .1f, u + k * .34f } };
+  bild_flaeche(b, d, 4, hot ? C_HEISS : 0x59615B);
+  bild_quader(b, x, y, k, k, k * 1.15f, C_TEIL);
+  if (!hot) return;
+  for (int i = -1; i <= 1; i++) { // Wärme neben und unter der Düse
+    float wx = x + i * k * .55f, wy = u + k * (i ? .16f : .5f);
+    pkt_t w[4] = { { wx, wy }, { wx - k * .09f, wy + k * .12f }, { wx + k * .09f, wy + k * .24f }, { wx, wy + k * .36f } };
+    bild_linie(b, w, 4, k * .1f, C_HEISS);
+  }
+}
 // Dunkle Kopfzeile der Vollbild-Ansichten; gibt die Überschrift zurück
 static lv_obj_t *kopf(lv_obj_t *root, const char *title, lv_event_cb_t zu) {
   lv_obj_t *head = box(root);
@@ -345,6 +359,8 @@ static struct {
 } OV;
 static bool ly_pickmode;
 static void prep_back(void);
+static void do_shutdown(void);
+static void koepfe_open(lv_event_t *e);
 static void platte_frei(confirm_cb_t ja, confirm_cb_t zurueck);
 static const char *action_text(const char *ac);
 static void ov_close(lv_event_t *e) {
@@ -548,7 +564,7 @@ static bool alarm_tick(const state_t *st) {
 static struct {
   lv_obj_t *busy, *idle, *problem;
   // Druck läuft
-  lv_obj_t *name, *sub, *pct, *eta, *fin, *gramm, *layer, *naechst, *btn_pause, *btn_mitte, *btn_naechst, *btn_stopp, *bild, *kopf, *ring, *strahl, *grund, *zahl, *zahl_txt, *hbar;
+  lv_obj_t *name, *sub, *pct, *eta, *fin, *gramm, *layer, *naechst, *btn_pause, *btn_mitte, *btn_hilfe, *btn_naechst, *btn_stopp, *bild, *kopf, *ring, *strahl, *grund, *zahl, *zahl_txt, *hbar;
   bild_t *b, *b_kopf, *b_strahl;
   uint32_t b_farbe, kopf_farbe, sz_seq, strahl_neu;
   int b_voll, kopf_nr;
@@ -1250,6 +1266,7 @@ static void start_go_cb(lv_event_t *e);
 static void start_danach_cb(lv_event_t *e);
 static void start_heute_cb(lv_event_t *e);
 static void start_strahl_cb(lv_event_t *e);
+static void start_hilfe_cb(lv_event_t *e);
 static void start_haupt_cb(lv_event_t *e);
 static void start_mitte_cb(lv_event_t *e);
 static void start_naechst_cb(lv_event_t *e);
@@ -1358,12 +1375,13 @@ static void page_start(lv_obj_t *p) {
   lv_obj_t *br = knopfreihe(S.busy);
   S.btn_pause = button(br, "Pause", B_GO, start_haupt_cb, NULL);
   S.btn_mitte = button(br, "Anpassen", B_NORMAL, start_mitte_cb, NULL);
+  S.btn_hilfe = button(br, "Hilfe", B_NORMAL, start_hilfe_cb, NULL);
   S.btn_naechst = button(br, "Nächsten starten", B_NORMAL, start_naechst_cb, NULL);
   S.light_busy = button(br, "Licht", B_NORMAL, light_cb, NULL);
   S.cam_busy = button(br, "Kamera", B_NORMAL, cam_open, NULL);
   S.btn_stopp = button(br, "Stopp", B_RED, stop_cb, NULL);
-  lv_obj_t *kn[6] = { S.btn_pause, S.btn_mitte, S.btn_naechst, S.light_busy, S.cam_busy, S.btn_stopp };
-  for (int i = 0; i < 6; i++) lv_obj_set_flex_grow(kn[i], 1);
+  lv_obj_t *kn[7] = { S.btn_pause, S.btn_mitte, S.btn_hilfe, S.btn_naechst, S.light_busy, S.cam_busy, S.btn_stopp };
+  for (int i = 0; i < 7; i++) lv_obj_set_flex_grow(kn[i], 1);
   S.ansicht = -1;
 
   // Bereit
@@ -1652,7 +1670,8 @@ static void update_start(const state_t *st) {
       show(S.gramm, an == A_DRUCK);
       btn_text(S.btn_pause, wartet ? "Fortsetzen" : an == A_FERTIG ? "Platte ist frei" : "Pause");
       btn_text(S.btn_mitte, an == A_STOERUNG ? "Filament" : "Anpassen");
-      lv_obj_set_flex_grow(S.btn_pause, wartet || an == A_FERTIG ? 2 : 1);
+      lv_obj_set_flex_grow(S.btn_pause, an == A_PAUSE || an == A_FERTIG ? 2 : 1);
+      show(S.btn_hilfe, an == A_STOERUNG);
       lv_obj_set_flex_grow(S.btn_naechst, 2);
       show(S.btn_mitte, an != A_FERTIG);
       show(S.btn_stopp, an != A_FERTIG);
@@ -2988,9 +3007,9 @@ static void page_jobs(lv_obj_t *p) {
 
 // ---------------------------------------------------------------- Seite: Wartung (Kalibrieren und Wartung aus PrintDock)
 
-enum { TAG_MESH = 201, TAG_MESH_PLATE = 202, TAG_SHAPER = 203, TAG_PA = 205, TAG_XY1 = 211, TAG_XY2 = 212, TAG_XY_PLATE = 213, TAG_SC1 = 221, TAG_SC2 = 222, TAG_SC3 = 223 };
+enum { TAG_MESH = 201, TAG_MESH_PLATE = 202, TAG_SHAPER = 203, TAG_PA = 205, TAG_XY1 = 211, TAG_XY2 = 212, TAG_XY_PLATE = 213, TAG_SC1 = 221, TAG_SC2 = 222, TAG_SC3 = 223, TAG_VIB = 206 };
 static struct {
-  lv_obj_t *state_lbl, *quit_btn, *cal_btn[5], *pd_box;
+  lv_obj_t *state_lbl, *quit_btn, *cal_btn[6], *cal_karte[6], *vib_btn, *pd_box;
   int running; // laufender Ablauf (TAG_…), 0 = keiner
   const char *wait; // worauf der Ablauf beim Menschen wartet (Druckplatte), NULL = nichts
   uint32_t seen_seq;
@@ -3031,6 +3050,23 @@ static void do_shaper(void) {
   mr_gcode_tag(TAG_SHAPER, "G28\nSHAPER_CALIBRATE");
   M.running = TAG_SHAPER;
   toast("Resonanzmessung läuft – das wird laut");
+}
+static void do_vib(void) {
+  mr_gcode_tag(TAG_VIB, "STEPPER_RESONANCE_FACTORY_CALIBRATE");
+  M.running = TAG_VIB;
+  toast("Motorvibration wird gemessen …");
+}
+static void vib_cb(lv_event_t *e) {
+  (void)e;
+  state_lock();
+  int v = g_state.vib;
+  state_unlock();
+  if (!printer_ready() || M.running) {
+    toast("Der Drucker ist gerade nicht bereit");
+    return;
+  }
+  mr_gcode("PHASE_STEPPING_AUTO_ENABLE ENABLE=%d", v != 2);
+  toast(v == 2 ? "Vibrationsausgleich aus" : "Vibrationsausgleich an");
 }
 static int pa_tools; // wie viele Düsen gemessen werden
 static void do_pa(void) {
@@ -3322,6 +3358,8 @@ static void cal_ask(int k) {
   }
   if (k == 4)
     confirm("Bettschrauben einstellen?", "Druckplatte auflegen, sie muss sauber und leer sein, die Düse ohne Filamentreste. Der U1 misst die vier Ecken und führt dich dann von Schraube zu Schraube. Der Kopf bewegt sich dabei.", "Starten", B_GO, do_screws);
+  else if (k == 5)
+    confirm("Motorvibration messen?", "Der U1 misst, wie die Motoren schwingen, und gleicht es danach beim Drucken aus. Das macht glattere Wände. Die Platte muss leer sein, der Kopf bewegt sich viel. Danach ist der Ausgleich eingeschaltet.", "Starten", B_GO, do_vib);
   else if (k == 0)
     confirm("Bett vermessen?", "Druckplatte auflegen, sie muss sauber und leer sein. Das Bett heizt auf 55 °C, wartet zwei Minuten und wird dann abgetastet. Dauer etwa 10 Minuten.", "Starten", B_GO, do_mesh);
   else if (k == 1)
@@ -3400,16 +3438,17 @@ static void cal_check(const state_t *st) {
         notice("Pressure Advance", t);
       }
       return;
+    case TAG_VIB:
     case TAG_MESH:
     case TAG_SHAPER:
       M.running = 0;
       if (st->done_ok && st->done_tag == TAG_MESH && !dlg) {
         toast("Bett vermessen, die Werte sind gespeichert");
         mesh_open(NULL);
-      } else if (st->done_ok) notice(st->done_tag == TAG_MESH ? "Bett vermessen" : "Resonanz gemessen", "Fertig, die Werte sind gespeichert.");
+      } else if (st->done_ok) notice(st->done_tag == TAG_MESH ? "Bett vermessen" : st->done_tag == TAG_VIB ? "Motorvibration" : "Resonanz gemessen", "Fertig, die Werte sind gespeichert.");
       else {
         snprintf(t, sizeof t, "Fehlgeschlagen: %s", st->done_msg[0] ? st->done_msg : "unbekannter Fehler");
-        notice(st->done_tag == TAG_MESH ? "Bett vermessen" : "Resonanz messen", t);
+        notice(st->done_tag == TAG_MESH ? "Bett vermessen" : st->done_tag == TAG_VIB ? "Motorvibration" : "Resonanz messen", t);
       }
       return;
     default: return;
@@ -3583,6 +3622,8 @@ static void mesh_open(lv_event_t *e) {
   BM.busy = true;
 }
 
+#include "ui_wartung.inc"
+
 static void page_maint(lv_obj_t *p) {
   lv_obj_t *c = scroll_col(p, 6);
   lv_obj_set_height(c, lv_pct(100));
@@ -3596,14 +3637,19 @@ static void page_maint(lv_obj_t *p) {
   M.quit_btn = button(sc, "Beenden", B_RED, quit_cb, NULL);
   lv_obj_set_size(M.quit_btn, 84, 28);
   show(M.quit_btn, false);
+  lv_obj_t *wr = row(c, 6);
+  lv_obj_set_flex_grow(button(wr, "Köpfe", B_NORMAL, koepfe_open, NULL), 1);
+  lv_obj_set_flex_grow(button(wr, "Anleitungen", B_NORMAL, anleitungen_open, NULL), 1);
+  lv_obj_set_flex_grow(button(wr, "Was ist los?", B_NORMAL, hilfe_liste, NULL), 1);
   overline(c, "Kalibrieren");
-  static const char *titles[5] = { "Bett vermessen", "Düsenversatz (XY)", "Resonanz (Input Shaping)", "Pressure Advance (Fluss)", "Bettschrauben einstellen" };
-  static const char *texts[5] = { "Höhenkarte der Druckplatte · ca. 10 min", "Vier Düsen zueinander ausrichten · ca. 20 min", "Schwingungen messen und ausgleichen · ca. 5 min",
-                                  "Druckausgleich je geladener Düse · ca. 4 min/Düse", "Geführt, Ecke für Ecke · vor dem Vermessen" };
-  static const int order[5] = { 4, 0, 1, 2, 3 }; // erst Schrauben, dann vermessen
-  for (int n = 0; n < 5; n++) {
+  static const char *titles[6] = { "Bett vermessen", "Düsenversatz (XY)", "Resonanz (Input Shaping)", "Pressure Advance (Fluss)", "Bettschrauben einstellen", "Motorvibration ausgleichen" };
+  static const char *texts[6] = { "Höhenkarte der Druckplatte · ca. 10 min", "Vier Düsen zueinander ausrichten · ca. 20 min", "Schwingungen messen und ausgleichen · ca. 5 min",
+                                  "Druckausgleich je geladener Düse · ca. 4 min/Düse", "Geführt, Ecke für Ecke · vor dem Vermessen", "Glattere Wände, ab Firmware 2.2.0" };
+  static const int order[6] = { 4, 0, 1, 2, 5, 3 }; // erst Schrauben, dann vermessen
+  for (int n = 0; n < 6; n++) {
     int i = order[n];
     lv_obj_t *k = card(c);
+    M.cal_karte[i] = k;
     lv_obj_set_size(k, lv_pct(100), 58);
     lv_obj_set_style_pad_left(k, 10, 0);
     lv_obj_set_style_pad_right(k, 7, 0);
@@ -3619,6 +3665,11 @@ static void page_maint(lv_obj_t *p) {
       lv_obj_set_size(mb, 62, 44);
       lv_obj_set_style_margin_right(mb, 6, 0);
     }
+    if (i == 5) {
+      M.vib_btn = button(k, "Aus", B_NORMAL, vib_cb, NULL);
+      lv_obj_set_size(M.vib_btn, 62, 44);
+      lv_obj_set_style_margin_right(M.vib_btn, 6, 0);
+    }
     M.cal_btn[i] = button(k, "Starten", B_NORMAL, cal_cb, (void *)(intptr_t)i);
     lv_obj_set_size(M.cal_btn[i], 84, 44);
   }
@@ -3631,7 +3682,10 @@ static void page_maint(lv_obj_t *p) {
 static void update_maint(const state_t *st) {
   lv_label_set_text(M.state_lbl, machine_text(st->main_state, st->action_code));
   bool ok = st->klippy == KLIPPY_READY && st->job != JOB_PRINTING && st->job != JOB_PAUSED && !M.running;
-  for (int i = 0; i < 5; i++) enable(M.cal_btn[i], ok || (i == 4 && sc_running()));
+  show(M.cal_karte[5], st->vib >= 0);
+  show(M.vib_btn, st->vib >= 1);
+  btn_text(M.vib_btn, st->vib == 2 ? "Ist an" : "Ist aus");
+  for (int i = 0; i < 6; i++) enable(M.cal_btn[i], ok || (i == 4 && sc_running()));
   btn_text(M.cal_btn[4], sc_running() ? "Ansehen" : "Starten");
   show(M.quit_btn, !M.running && (!strcmp(st->main_state, "XYZ_OFFSET_CALIBRATE") || !strcmp(st->main_state, "SCREWS_TILT_ADJUST")));
 }
@@ -4647,20 +4701,6 @@ static void fw_dot_anim(void *o, int32_t v) { // v 0..1000 entlang des Wegs
   float t = r / l[i];
   lv_obj_set_pos(o, (int)(fw_weg[i - 1].x + (fw_weg[i].x - fw_weg[i - 1].x) * t) - 4, (int)(fw_weg[i - 1].y + (fw_weg[i].y - fw_weg[i - 1].y) * t) - 4);
 }
-#define C_TEIL 0x8C948D // graue Druckerteile
-// Druckkopf; x, y: hintere obere Ecke, k: Kantenlänge
-static void zeichne_kopf(bild_t *b, float x, float y, float k, bool hot) {
-  float u = y + k + k * 1.15f; // vordere untere Ecke
-  pkt_t d[4] = { { x - k * .34f, u - k * .22f }, { x + k * .34f, u - k * .22f }, { x + k * .1f, u + k * .34f }, { x - k * .1f, u + k * .34f } };
-  bild_flaeche(b, d, 4, hot ? C_HEISS : 0x59615B);
-  bild_quader(b, x, y, k, k, k * 1.15f, C_TEIL);
-  if (!hot) return;
-  for (int i = -1; i <= 1; i++) { // Wärme neben und unter der Düse
-    float wx = x + i * k * .55f, wy = u + k * (i ? .16f : .5f);
-    pkt_t w[4] = { { wx, wy }, { wx - k * .09f, wy + k * .12f }, { wx + k * .09f, wy + k * .24f }, { wx, wy + k * .36f } };
-    bild_linie(b, w, 4, k * .1f, C_HEISS);
-  }
-}
 static lv_obj_t *fw_shape(lv_obj_t *p, int x, int y, int w, int h, int rad, uint32_t c, uint32_t border) {
   lv_obj_t *o = box(p);
   lv_obj_set_pos(o, x, y);
@@ -5557,7 +5597,7 @@ static const char *activity_title(const state_t *st) {
     { "BED_LEVELING", TAG_MESH, "Bett vermessen" }, { "XYZ_OFFSET_CALIBRATE", TAG_XY2, "Düsenversatz messen" }, { "XYZ_OFFSET_CALIBRATE", TAG_XY1, "Düsenversatz messen" },
     { "SHAPER_CALIBRATE", TAG_SHAPER, "Resonanz messen" }, { "FLOW_CALIBRATION", TAG_PA, "Fluss kalibrieren" }, { "SCREWS_TILT_ADJUST", 0, "Bettschrauben einstellen" },
     { "AUTO_LOAD", 0, "Filament laden" }, { "MANUAL_LOAD", 0, "Filament laden" }, { "AUTO_UNLOAD", 0, "Filament entladen" }, { "UPGRADING", 0, "Firmware wird aktualisiert" },
-    { "PARK_POINT_MANUAL_CALIBRATION", 0, "Ablageplätze einmessen" }, { "HOMING_ORIGIN_CALIBRATION", 0, "Nullpunkt einmessen" }, { "STEPPER_RESONANCE_CALIBRATE", 0, "Motoren einmessen" },
+    { "PARK_POINT_MANUAL_CALIBRATION", 0, "Ablageplätze einmessen" }, { "HOMING_ORIGIN_CALIBRATION", 0, "Nullpunkt einmessen" }, { "STEPPER_RESONANCE_CALIBRATE", TAG_VIB, "Motoren einmessen" },
   };
   for (size_t i = 0; i < sizeof t / sizeof *t; i++)
     if ((t[i].tag && M.running == t[i].tag) || !strcmp(st->main_state, t[i].ms)) return t[i].title;
@@ -5748,6 +5788,8 @@ void ui_update(bool force) {
   sz_bett(druck && st.layer < 1 && st.bed.temp > 30 ? LV_CLAMP(1, (int)((st.bed.temp - 26) / 4.5f), 8) : 0);
   sz_ruhe(rest || (cur_page != PAGE_START && !plant));
   erste_schicht(&st);
+  vs_tick(&st);
+  an_tick(&st);
   static uint32_t geholt;
   static job_t letzter = (job_t)-1;
   if (cur_page == PAGE_START && st.mr_online && (letzter != st.job || lv_tick_elaps(geholt) > 300000)) { // für „Heute“ und „Neueste Datei“
@@ -6204,6 +6246,22 @@ void ui_debug_open(int what) {
     ui_update(true);
     if (what == 74 && SP) SP->online = true;
     if (what == 72) vorheizen_cb(NULL);
+  } else if (what >= 81 && what <= 88) { // Wartung: Köpfe, Anleitungen, Hilfe
+    state_lock();
+    static const int w[4] = { 4210, 2380, 1195, 640 }, r[4] = { 3, 61, 0, 1 };
+    for (int i = 0; i < 4; i++) g_state.kopf[i].ok = true, g_state.kopf[i].wechsel = w[i] + 800, g_state.kopf[i].seit = w[i], g_state.kopf[i].wieder = r[i], g_state.kopf[i].fehler = i == 1, g_state.nozzle[i] = i == 2 ? 0.6f : 0.4f, g_state.highflow[i] = i == 2;
+    g_state.ext[0].temp = 128;
+    state_unlock();
+    VS.v[0] = 1240, VS.v[1] = 610, VS.v[2] = 2550, VS.v[3] = 90;
+    if (what == 81) koepfe_open(NULL);
+    else if (what == 82) anleitungen_open(NULL);
+    else if (what == 83) hilfe_liste(NULL);
+    else if (what == 84) hilfe_open(1);
+    else if (what == 85) an_start("Düse wechseln", duese_schritte, N_VON(duese_schritte), 2, 0);
+    else if (what == 86) an_start("Düse wechseln", duese_schritte, N_VON(duese_schritte), 3, 0);
+    else if (what == 87) an_start("Düse wechseln", duese_schritte, N_VON(duese_schritte), 8, 1);
+    else an_start("Cold Pull", cold_schritte, N_VON(cold_schritte), 4, 0);
+    ui_update(true);
   } else if (what == 28) { // Bettkarte
     static mesh_t m = { .ok = true, .name = "default", .nx = 7, .ny = 7 };
     for (int y = 0; y < 7; y++)

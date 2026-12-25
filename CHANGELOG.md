@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.0
+
+- **Köpfe:** Übersicht unter Wartung mit Düse, Kopfwechseln seit der letzten Wartung, Fehlgriffen und geschätztem Verschleiß je Düse. Raues Material zählt mehrfach.
+- **Düse wechseln:** Assistent vom Entladen bis zum Einmessen. Nach dem Ausschalten geht er beim Einschalten von selbst weiter und trägt die neue Größe am U1 ein.
+- **Anleitungen:** Cold Pull mit gesteuerter Temperatur, Kontakte reinigen, Führungen und Spindeln pflegen.
+- **Was ist los?** Zu jeder Störung die wahrscheinlichen Ursachen und der nächste Schritt, direkt über „Hilfe“ auf der Startseite.
+- **Motorvibration ausgleichen:** messen, ein- und ausschalten, ab U1-Firmware 2.2.0.
+
 ## 0.14.0
 
 - **Druck vorbereiten** zeigt das Teil räumlich, mit Druckzeit, Gewicht und Maßen.
