@@ -6056,6 +6056,8 @@ void ui_debug_open(int what) {
   else if (what == 5) {
     F.sel = 1;
     spool_cb(NULL);
+  } else if (what == 190) { // Steuern: Mehr
+    mehr_open(NULL);
   } else if (what >= 10 && what <= 12) {
     J.tab_sel = what - 10;
     jobs_rebuild();
