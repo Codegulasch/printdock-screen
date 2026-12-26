@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.8
+
+- **Das Abräumen funktionierte, brach aber ganz vorne ab:** Der letzte Schritt fuhr bis Y 0, die Firmware rechnet einen kleinen Versatz dazu und meldete „Move out of range on Y axis“ (Y −0,06). Jetzt endet die Fahrt bei Y 2.
+- Mehr Luft vor dem Schieben: 45 mm statt 35 mm (am U1 war es noch 5–10 mm zu knapp). Die Teile dürfen dafür hinten nur noch bis etwa Y 200 reichen.
+
 ## 0.17.7
 
 - Endless Print rechnet mit der gemessenen Schlittenkante: Sie liegt 25 mm vor dem Koordinatenpunkt (gemessen am U1, leerer Schlitten). Vorher waren 45 mm angenommen, dadurch standen nur 20 mm Luft zwischen Schlitten und Teil. Jetzt sind es 35 mm.

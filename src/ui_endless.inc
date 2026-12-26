@@ -8,7 +8,8 @@
 
 // Maße: Die Düse steht 5 mm tiefer als das Gehäuse, der leere Schlitten hängt bei Z 0 ebenfalls 5 mm über der Platte (gemessen). Geschoben wird mit dem leeren Schlitten, der Umriss ist großzügig angenommen.
 #define EL_VORNE 25.f     // gemessen (Stefan, 26.12.2026): die vordere Kante des leeren Schlittens liegt 25 mm vor dem Koordinatenpunkt
-#define EL_LUFT 35.f      // so viel Luft bleibt vor dem Schieben zwischen Schlittenkante und Teil
+#define EL_LUFT 45.f      // so viel Luft bleibt vor dem Schieben zwischen Schlittenkante und Teil (0.17.7 mit 35 war noch 5–10 mm zu knapp)
+#define EL_ENDE_Y 2.f     // weiter vorne verlangt die Firmware wegen des Versatzes („Move out of range“ bei Y −0,06)
 #define EL_UMRISS (EL_VORNE + EL_LUFT) // so weit um den Koordinatenpunkt herum muss beim Absenken alles frei sein
 #define EL_DUESE 1.5f     // Z beim Schieben. Der leere Schlitten hängt bei Z 0 gemessen 5 mm über der Platte, hier also 6,5 mm
 #define EL_FLACH 10.f     // niedrigere Teile trifft das Gehäuse nicht sicher
@@ -306,7 +307,7 @@ static void el_schieben(void) {
     el_befehl("SET_KINEMATIC_POSITION\nG90\nG1 Z%.1f F600\nM400\n%s", EL_DUESE, s);
   } else if (EL.teil < el_heben()) {
     float y = el_y0() - (EL.teil - 1) * EL_SCHRITT;
-    el_befehl("SET_KINEMATIC_POSITION\nG90\nG1 Y%.1f F2400\nM400", y < 0 ? 0 : y);
+    el_befehl("SET_KINEMATIC_POSITION\nG90\nG1 Y%.1f F2400\nM400", y < EL_ENDE_Y ? EL_ENDE_Y : y);
   } else {
     el_strom(s, sizeof s, 1.2f);
     el_befehl("SET_KINEMATIC_POSITION\nG90\nG1 Z%.1f F900\nM400\n%s\nM400", el_hoch(), s); // kein G28 X Y: das vergisst in der Firmware auch die Höhe

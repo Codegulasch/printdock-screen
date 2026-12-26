@@ -6662,7 +6662,7 @@ int ui_endless_test(void) {
   el_lage(h, &l);
   CHECK(strstr(l.grund, "Hinten"), "zu weit hinten wird abgelehnt");
   memset(h, 0, sizeof h);
-  elt_quad(h, 30, 30, 240, 205, 30);
+  elt_quad(h, 30, 30, 240, 195, 30);
   el_lage(h, &l);
   CHECK(strstr(l.grund, "zu voll"), "volle Platte wird abgelehnt");
   memset(h, 0, sizeof h);
