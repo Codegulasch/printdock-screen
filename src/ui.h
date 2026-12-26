@@ -16,6 +16,7 @@ int ui_spool_step(int how);
 int ui_komfort_test(void);
 int ui_steuern_test(void);
 int ui_endless_test(void);
+int ui_endless_live(void);
 int ui_pause_test(const char *file);
 int ui_busy_test(void);
 int ui_flow_step(bool abort_second); // nur für den Ablauf-Test; 4 = zu Ende

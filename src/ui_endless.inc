@@ -230,7 +230,7 @@ static void el_befehl(const char *fmt, ...) {
   va_start(a, fmt);
   vsnprintf(EL.letzter, sizeof EL.letzter, fmt, a);
   va_end(a);
-  EL.tag = TAG_EL + (EL.tag + 1 - TAG_EL) % 50; // so zählt eine späte Antwort von vorher nicht mit
+  EL.tag = EL.tag < TAG_EL || EL.tag >= TAG_EL + 49 ? TAG_EL : EL.tag + 1; // so zählt eine späte Antwort von vorher nicht mit
   EL.wartet = true;
   EL.befehl_zeit = el_ms();
   mr_gcode_tag(EL.tag, "%s", EL.letzter);
@@ -260,6 +260,7 @@ static void el_abbruch(const char *grund) {
   if (!el_an()) return;
   char t[300];
   snprintf(t, sizeof t, "%s Es startet nichts mehr von selbst.", grund);
+  pds_log("endless: beendet: %s", grund);
   el_beenden();
   alarm_show(false, "Endless Print beendet", t);
   notice("Endless Print beendet", t);

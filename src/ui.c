@@ -6572,7 +6572,7 @@ static void elt_ok(bool ok, const char *msg) {
   elt.done_tag = EL.tag;
   elt.done_ok = ok;
   snprintf(elt.done_msg, sizeof elt.done_msg, "%s", msg);
-  el_antwort(&elt);
+  cal_check(&elt); // derselbe Weg wie am Gerät
 }
 static void elt_foto(int teil, float hell) {
   for (int i = 0; i < 40 && !EL.will_foto; i++) elt_tick(1000);
@@ -6812,6 +6812,27 @@ int ui_endless_test(void) {
   elt_zu();
 #undef CHECK
   return bad == 0;
+}
+// Derselbe Ablauf über HTTP gegen tests/fake_endless.py: Befehle, Antworten, Zustand und Kamera laufen auf dem echten Weg
+int ui_endless_live(void) { // 1 läuft, 0 fertig, -1 hängt oder abgebrochen
+  static uint32_t los;
+  static el_ph_t zuletzt;
+  if (!los) {
+    los = lv_tick_get();
+    free(PR.ji);
+    snprintf(PR.path, sizeof PR.path, "kloetze.gcode");
+    PR.ji = test_jobinfo();
+    EL.ji = *PR.ji;
+    EL.reiter = 1, EL.datei = true, EL.mal = EL.njob = 3;
+    snprintf(EL.path, sizeof EL.path, "%s", PR.path);
+    snprintf(EL.name, sizeof EL.name, "Klötze");
+    el_beginnen();
+    return el_an() ? 1 : -1;
+  }
+  EL.vor += 200; // Wartezeiten laufen fünfmal so schnell
+  if (EL.ph != zuletzt) printf("Phase %d\n", zuletzt = EL.ph);
+  if (EL.ph == EL_ENDE) return EL.fertig == 3 && EL.geraeumt == 2 && !EL.nachgeschoben ? 0 : -1;
+  return EL.ph == EL_AUS || EL.ph == EL_HALT || lv_tick_elaps(los) > 240000 ? -1 : 1;
 }
 // Bilder für die Anleitung, 0–8
 static void elt_zeigen(int was) {

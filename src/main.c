@@ -274,6 +274,14 @@ static int run_flow(const char *url) {
   }
   mr_start(url, "");
   for (int i = 0; i < 40; i++) pump(50), ui_update(false);
+  if (getenv("PDS_ENDLESS_LIVE")) { // Endless Print gegen einen Schein-U1
+    int r = 1;
+    data_start(); // holt die Kamerabilder
+    while (r == 1) pump(50), ui_update(false), ui_sleep_tick(), r = ui_endless_live();
+    mr_stop();
+    puts(r ? "FEHLER" : "FERTIG");
+    return r != 0;
+  }
   if (getenv("PDS_BUSY")) { // Anzeige „läuft gerade“
     int ok = ui_busy_test();
     mr_stop();

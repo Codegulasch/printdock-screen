@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.1
+
+- **Endless Print** blieb nach dem Anfahren der leeren Platte bei „Einen Moment …“ stehen, weil das Display die Antwort des Druckers nicht zuordnete. Behoben.
+- Endet Endless Print vorzeitig, steht der Grund jetzt auch im Protokoll.
+
 ## 0.17.0
 
 - **Endless Print:** Drucke nacheinander, ohne dass jemand die Platte leert. Nach jedem Druck kühlt die Platte ab, der Kopf schiebt die Teile nach vorne vom Bett, PDS prüft die Platte und startet nach 30 Sekunden den nächsten Druck. Zu finden unter Aufträge → Endless, mit Aufträgen aus PrintDock oder einer Datei, die sich wiederholt.
