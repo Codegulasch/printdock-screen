@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.3
+
+- **Endless Print schiebt mit dem leeren Schlitten, ohne Werkzeug.** Bei Z 0 hängt er 5 mm über der Platte, so tief wie das Gehäuse mit Werkzeug. Beim Schieben steht das Bett auf Z 1,5, der Abstand ist 6,5 mm. Die Düse ist dabei nie in Plattennähe. Ein Werkzeug holt PDS erst für die KI-Prüfung, wenn die Platte leer ist.
+
 ## 0.17.2
 
 - **Endless Print tastet die Höhe nicht mehr an, solange Teile auf der Platte liegen.** Das Bett steht nach dem Druck auf bekannter Höhe, PDS rechnet damit weiter. Steht es woanders, bewegt sich nichts.

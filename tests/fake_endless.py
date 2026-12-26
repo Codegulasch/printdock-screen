@@ -35,7 +35,9 @@ def zeile(l):
         if S["teil"] and z < 6 and y < S["y"] and y == 0: S["teil"] = False; log("ok     Teil vom Bett geschoben")
         S["x"], S["y"], S["z"] = x, y, z
     elif c == "PARK_EXTRUDER": S["kopf"] = None
-    elif re.fullmatch(r"T\d", c): S["kopf"] = int(c[1])
+    elif re.fullmatch(r"T\d", c):
+        if S["teil"]: fehlt("Werkzeug geholt, solange ein Teil liegt")
+        S["kopf"] = int(c[1])
     elif c == "DEFECT_DETECTION_DETECT_BED":
         S["homed"] = "xy"
         if S["teil"]: raise ValueError("detected dirty bed")

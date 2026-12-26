@@ -6602,7 +6602,7 @@ static void elt_anfang(int n) { // drei Kopien einer Datei, erster Druck startet
   g_state.pos[2] = 200;
   g_state.active_tool = 1;
   g_cfg.endless_geprueft = 1;
-  g_state.halter[0] = 1, g_state.halter[1] = 2, g_state.halter[2] = g_state.halter[3] = 1;
+  for (int i = 0; i < 4; i++) g_state.halter[i] = 1;
   for (int i = 0; i < 4; i++) g_state.slot[i].loaded = true, g_state.ext[i].temp = 30;
   g_state.bed.temp = 60;
   memcpy(&elt, &g_state, sizeof elt);
@@ -6705,7 +6705,7 @@ int ui_endless_test(void) {
   CHECK(EL.ph == EL_KUEHL, "heiße Düse: nichts bewegt sich");
   elt.ext[1].temp = 40;
   elt_tick(1000);
-  CHECK(EL.ph == EL_HOME && strstr(EL.letzter, "SET_KINEMATIC_POSITION\nG28 X Y\nT1 A0"), "Kopf holen, ohne die Höhe anzutasten");
+  CHECK(EL.ph == EL_HOME && strstr(EL.letzter, "SET_KINEMATIC_POSITION\nG28 X Y\nPARK_EXTRUDER") && !strstr(EL.letzter, "T1 A0"), "Schlitten leer, Höhe nicht angetastet");
   elt_ok(true, "");
   elt_tick(3000);
   CHECK(EL.ph == EL_BAHN && EL.kopf == 1 && strstr(EL.letzter, "F6000\nG1 Z45.0"), "hinter die Teile fahren, erst dann das Bett heben");
@@ -6730,7 +6730,7 @@ int ui_endless_test(void) {
   CHECK(EL.ph == EL_POSE && strstr(EL.letzter, "PARK_EXTRUDER"), "danach dieselbe Stellung wie beim Foto der leeren Platte");
   elt_ok(true, "");
   elt_foto(40, 1);
-  CHECK(EL.ph == EL_HOLEN && EL.nachgeschoben == 1, "liegt noch etwas: ein zweites Mal schieben");
+  CHECK(EL.ph == EL_BAHN && EL.bahn == 0 && EL.nachgeschoben == 1 && !strstr(EL.letzter, " A0"), "liegt noch etwas: ein zweites Mal schieben, ohne Werkzeug");
   for (int i = 0; i < 400 && EL.ph != EL_FOTO; i++) elt_ok(true, "");
   elt_foto(0, .9f);
   CHECK(EL.ph == EL_KI && strstr(EL.letzter, "DETECT_BED"), "Foto frei: dann fragt PDS die KI");

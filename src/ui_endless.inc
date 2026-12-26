@@ -6,9 +6,9 @@
 // - Nach jeder Bahn wird X/Y vorne neu eingemessen: hat der Kopf beim Schieben Schritte verloren, führe er sonst hinten in die Ablagen.
 // - Kein Zustand überlebt einen Neustart: danach passiert nichts von selbst.
 
-// Maße des Kopfs. Die Düse steht etwa 5 mm tiefer als das Gehäuse (gemessen), der Umriss ist großzügig angenommen.
+// Maße: Die Düse steht 5 mm tiefer als das Gehäuse, der leere Schlitten hängt bei Z 0 ebenfalls 5 mm über der Platte (gemessen). Geschoben wird mit dem leeren Schlitten, der Umriss ist großzügig angenommen.
 #define EL_UMRISS 45.f    // so weit um die Düse herum muss beim Absenken alles frei sein
-#define EL_DUESE 1.5f     // Abstand Düse zu Platte beim Schieben
+#define EL_DUESE 1.5f     // Z beim Schieben. Der leere Schlitten hängt bei Z 0 gemessen 5 mm über der Platte, hier also 6,5 mm
 #define EL_FLACH 10.f     // niedrigere Teile trifft das Gehäuse nicht sicher
 #define EL_HOCH 120.f     // höhere Teile kippen eher, als dass sie rutschen
 #define EL_HUB 15.f       // so weit über dem höchsten Teil fährt der Kopf zurück
@@ -323,7 +323,8 @@ static void el_anfang(void) {
   el_phase(EL_HOME);
   EL.teil = 0;
   pds_log("endless: Teile bis Y %.0f, %.0f mm hoch, %d Bahnen, erste bei X %.0f, absetzen bei Y %.0f", EL.lage.y1, EL.lage.hoehe, EL.lage.n, EL.lage.bahn[0], el_y0());
-  el_befehl("M107\nM106 P2 S0\nSET_KINEMATIC_POSITION\nG28 X Y\nT%d A0\nM400", t < 0 ? 0 : t);
+  EL.kopf = t < 0 ? 0 : t; // für die KI-Prüfung nachher; beim Schieben bleibt der Schlitten leer
+  el_befehl("M107\nM106 P2 S0\nSET_KINEMATIC_POSITION\nG28 X Y\nPARK_EXTRUDER\nM400");
 }
 static void el_platte_ok(void) {
   EL.geraeumt++;
@@ -418,8 +419,9 @@ static void el_foto_da(const state_t *st, const el_foto_t *f) {
       EL.runde++;
       EL.nachgeschoben++;
       EL.pose = false;
-      el_phase(EL_HOLEN);
-      el_befehl("T%d A0\nM400", EL.kopf);
+      el_phase(EL_BAHN); // der Schlitten ist leer, es braucht nichts zu wechseln
+      EL.bahn = EL.teil = 0;
+      el_schieben();
     } else el_halt(true, "Auch nach dem zweiten Schieben liegt noch etwas auf der Platte.");
   } else if (!st->ai.present || !st->ai.main || !st->ai.on[1]) el_halt(false, "Die KI-Prüfung „Platte nicht leer“ ist aus. Ohne sie startet nichts von selbst.");
   else {
@@ -621,13 +623,13 @@ static void el_schritt(const state_t *st) {
     }
     case EL_HOME: {
       if (EL.teil != 1 || el_dauer() < 2500) break; // der Zustand wird nur jede Sekunde gemeldet
-      EL.kopf = -1;
-      for (int i = 0; i < PDS_TOOLS; i++) if (st->halter[i] == 2) EL.kopf = i;
-      if (EL.kopf >= 0 && st->homed_xyz) {
+      bool leer = true;
+      for (int i = 0; i < PDS_TOOLS; i++) leer &= st->halter[i] == 1; // alle Köpfe hängen in ihren Ablagen
+      if (leer && st->homed_xyz) {
         el_phase(EL_BAHN);
         EL.bahn = EL.teil = 0;
         el_schieben();
-      } else if (el_dauer() > 15000) el_halt(false, "Im Schlitten sitzt kein Kopf, darum lässt sich nichts abräumen.");
+      } else if (el_dauer() > 15000) el_halt(false, "Der Schlitten ist nicht leer oder ein Kopf sitzt nicht richtig in seiner Ablage. Bitte von Hand abräumen.");
       break;
     }
     case EL_FOTO:
@@ -683,8 +685,9 @@ static void el_nochmal_cb(lv_event_t *e) {
   if (EL.ph != EL_HALT || !EL.nochmal) return;
   EL.nachgeschoben++;
   EL.pose = false;
-  el_phase(EL_HOLEN);
-  el_befehl("T%d A0\nM400", EL.kopf);
+  el_phase(EL_BAHN);
+  EL.bahn = EL.teil = 0;
+  el_schieben();
 }
 static void el_steht_cb(lv_event_t *e) {
   (void)e;
@@ -854,7 +857,7 @@ static void el_ansicht(void) {
       break;
     case EL_FRAGE:
       el_text(r, "Hängt er ganz hinter den Teilen?", &kz_18b, C_TINTE);
-      snprintf(t, sizeof t, "Als Nächstes kommt das Bett hoch, dann schiebt er nach vorne. Zwischen Gehäuse und Teil muss Luft sein, geplant sind %.0f mm von der Düse.", EL_UMRISS);
+      snprintf(t, sizeof t, "Der Schlitten ist leer. Als Nächstes kommt das Bett hoch, bis er 6,5 mm über der Platte hängt, dann schiebt er nach vorne. Hinter dem Teil sind %.0f mm Luft geplant.", EL_UMRISS);
       el_text(r, t, &kz_13, C_TINTE);
       el_text(r, "Wird nur beim ersten Mal gefragt.", &kz_13, C_MATT);
       el_fuss("Nein, Stopp", B_RED, el_stopp_cb, 1);
