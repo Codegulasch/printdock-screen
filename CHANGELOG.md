@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.5
+
+- **Endless Print brach beim Schieben mit „Must home X axis first“ ab.** Die Firmware hatte die Achsen zwischen zwei Befehlen wieder als nicht referenziert angesehen. Jeder Fahrbefehl beginnt jetzt mit `SET_KINEMATIC_POSITION`.
+- Das Protokoll zeigt nach jedem Befehl, ob der Drucker die Achsen als referenziert meldet und wo der Kopf steht.
+
 ## 0.17.4
 
 - **Endless Print hielt vor dem Schieben mit „Schlitten nicht leer“ an, obwohl alles in Ordnung war.** Ursache war das Referenzieren von X und Y: Dabei vergisst die Firmware die Höhe des Betts. PDS referenziert jetzt gar nicht mehr, solange Teile auf der Platte liegen, und verlängert die Leerlauf-Zeit des U1, damit die Motoren nicht ausgehen. Erst bei leerer Platte wird richtig referenziert.

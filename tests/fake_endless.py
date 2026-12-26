@@ -81,6 +81,8 @@ class H(BaseHTTPRequestHandler):
             with lock:
                 for l in g.split("\n"):
                     if l.strip(): zeile(l.strip())
+            with lock:
+                if S["teil"]: S["homed"] = ""  # am U1 galten die Achsen zwischen zwei Befehlen wieder als nicht referenziert
             self.send({"result": "ok"})
         except ValueError as e: self.send({"error": {"code": 400, "message": str(e)}}, 400)
 ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()

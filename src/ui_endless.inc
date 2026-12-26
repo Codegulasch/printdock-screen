@@ -297,21 +297,21 @@ static int el_stuecke(void) { return (int)ceilf(el_y0() / EL_SCHRITT); }
 static int el_heben(void) { return el_stuecke() + 2; } // Teil 0 anfahren, 1 absetzen, dann die Stücke, zuletzt anheben
 static void el_schieben(void) {
   char s[160];
-  if (EL.teil == 0) el_befehl("G90\nG1 X%.1f Y%.1f F6000\nG1 Z%.1f F900\nM400", EL.lage.bahn[EL.bahn], el_y0(), el_hoch()); // erst fahren, dann das Bett heben
+  if (EL.teil == 0) el_befehl("SET_KINEMATIC_POSITION\nG90\nG1 X%.1f Y%.1f F6000\nG1 Z%.1f F900\nM400", EL.lage.bahn[EL.bahn], el_y0(), el_hoch()); // erst fahren, dann das Bett heben
   else if (EL.teil == 1) {
     el_strom(s, sizeof s, EL_STROM);
     EL.geschoben = true;
-    el_befehl("G90\nG1 Z%.1f F600\nM400\n%s", EL_DUESE, s);
+    el_befehl("SET_KINEMATIC_POSITION\nG90\nG1 Z%.1f F600\nM400\n%s", EL_DUESE, s);
   } else if (EL.teil < el_heben()) {
     float y = el_y0() - (EL.teil - 1) * EL_SCHRITT;
-    el_befehl("G90\nG1 Y%.1f F2400\nM400", y < 0 ? 0 : y);
+    el_befehl("SET_KINEMATIC_POSITION\nG90\nG1 Y%.1f F2400\nM400", y < 0 ? 0 : y);
   } else {
     el_strom(s, sizeof s, 1.2f);
-    el_befehl("G90\nG1 Z%.1f F900\nM400\n%s\nM400", el_hoch(), s); // kein G28 X Y: das vergisst in der Firmware auch die Höhe
+    el_befehl("SET_KINEMATIC_POSITION\nG90\nG1 Z%.1f F900\nM400\n%s\nM400", el_hoch(), s); // kein G28 X Y: das vergisst in der Firmware auch die Höhe
   }
 }
 // Solange Teile auf der Platte liegen, wird die Höhe nie angetastet: PRINT_END stellt das Bett auf Z 200 und schaltet nur die Motoren ab.
-// SET_KINEMATIC_POSITION ohne Werte erklärt die letzte bekannte Position wieder für gültig. Sackt das Bett etwas ab, wird der Abstand nur größer.
+// SET_KINEMATIC_POSITION ohne Werte erklärt die letzte bekannte Position wieder für gültig. Am U1 galten die Achsen schon beim nächsten Befehl wieder als nicht referenziert, darum steht er vor jeder Fahrt. Sackt das Bett etwas ab, wird der Abstand nur größer.
 static void el_anfang(void) {
   state_lock();
   bool da = g_state.has_pos && fabsf(g_state.pos[2] - EL_FOTO_Z) < 4;
@@ -354,6 +354,7 @@ static void el_antwort(const state_t *st) {
   if (!EL.wartet || st->done_tag != EL.tag) return;
   EL.wartet = false;
   const char *m = st->done_msg[0] ? st->done_msg : "keine Angabe";
+  pds_log("endless: Antwort %s, referenziert %d, Position %.1f %.1f %.1f, Meldung: %.100s", st->done_ok ? "ok" : "FEHLER", st->homed_xyz, st->pos[0], st->pos[1], st->pos[2], m);
   if (!st->done_ok) {
     if (EL.ph == EL_KI && strstr(m, "dirty")) el_halt(false, "Die KI des U1 sieht noch etwas auf der Platte.");
     else if (EL.ph == EL_PLATTE) el_halt(false, "Die Druckplatte liegt nicht richtig. Meldung: %s", m);
@@ -385,7 +386,7 @@ static void el_antwort(const state_t *st) {
         EL.teil = 0;
         if (++EL.bahn >= EL.lage.n) {
           el_phase(EL_POSE);
-          el_befehl("G90\nG1 Z%.0f F1200\nG1 X5 Y5 F6000\nM400", EL_FOTO_Z); // wie nach dem Druck, ohne Werkzeug
+          el_befehl("SET_KINEMATIC_POSITION\nG90\nG1 Z%.0f F1200\nG1 X5 Y5 F6000\nM400", EL_FOTO_Z); // wie nach dem Druck, ohne Werkzeug
           break;
         }
       }
