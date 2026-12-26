@@ -391,7 +391,7 @@ static int run_sim(const char *dir) {
     { PAGE_JOBS, 54, "96-vorbereiten-pause", 1 }, { PAGE_JOBS, 55, "97-pause-schicht-waehlen", 1 },
 { PAGE_CONTROL, 190, "e1-steuern-mehr", 1 },
     { PAGE_JOBS, 200, "f1-endless-auftraege", 1 }, { PAGE_JOBS, 201, "f2-endless-datei", 1 }, { PAGE_START, 202, "f3-endless-kuehlt", 1 }, { PAGE_START, 203, "f4-endless-abraeumen", 1 }, { PAGE_START, 204, "f5-endless-prueft", 1 },
-    { PAGE_START, 205, "f6-endless-frei", 1 }, { PAGE_START, 206, "f7-endless-nicht-frei", 1 }, { PAGE_START, 207, "f8-endless-fertig", 1 }, { PAGE_START, 208, "f9-endless-laeuft", 1 },
+    { PAGE_START, 205, "f6-endless-frei", 1 }, { PAGE_START, 206, "f7-endless-nicht-frei", 1 }, { PAGE_START, 207, "f8-endless-fertig", 1 }, { PAGE_START, 208, "f9-endless-laeuft", 1 }, { PAGE_START, 209, "g1-endless-kopf-richtig", 1 },
     { PAGE_MAINT, 56, "98-laeuft-heizt", 1 }, { PAGE_MAINT, 57, "99-laeuft-messen", 1 },
   };
   for (unsigned i = 0; i < sizeof shots / sizeof *shots; i++) {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.2
+
+- **Endless Print tastet die Höhe nicht mehr an, solange Teile auf der Platte liegen.** Das Bett steht nach dem Druck auf bekannter Höhe, PDS rechnet damit weiter. Steht es woanders, bewegt sich nichts.
+- **Halt beim ersten Abräumen:** Der Kopf fährt hinter die Teile und bleibt darüber stehen. Erst nach „Ja, abräumen“ kommt das Bett hoch.
+- Alle Befehle von Endless Print stehen im Protokoll.
+
 ## 0.17.1
 
 - **Endless Print** blieb nach dem Anfahren der leeren Platte bei „Einen Moment …“ stehen, weil das Display die Antwort des Druckers nicht zuordnete. Behoben.

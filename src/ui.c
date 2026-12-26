@@ -6087,7 +6087,7 @@ void ui_debug_open(int what) {
     spool_cb(NULL);
   } else if (what == 190) { // Steuern: Mehr
     mehr_open(NULL);
-  } else if (what >= 200 && what <= 208) { // Endless Print
+  } else if (what >= 200 && what <= 209) { // Endless Print
     elt_zeigen(what - 200);
   } else if (what >= 10 && what <= 12) {
     J.tab_sel = what - 10;
@@ -6598,7 +6598,10 @@ static void elt_anfang(int n) { // drei Kopien einer Datei, erster Druck startet
   state_lock();
   g_state.job = JOB_IDLE, g_state.nexc = 0, g_state.klippy = KLIPPY_READY, g_state.nobj = 0;
   g_state.ai.present = g_state.ai.main = g_state.ai.on[1] = true;
-  g_state.homed_xyz = true;
+  g_state.homed_xyz = g_state.has_pos = true;
+  g_state.pos[2] = 200;
+  g_state.active_tool = 1;
+  g_cfg.endless_geprueft = 1;
   g_state.halter[0] = 1, g_state.halter[1] = 2, g_state.halter[2] = g_state.halter[3] = 1;
   for (int i = 0; i < 4; i++) g_state.slot[i].loaded = true, g_state.ext[i].temp = 30;
   g_state.bed.temp = 60;
@@ -6702,10 +6705,12 @@ int ui_endless_test(void) {
   CHECK(EL.ph == EL_KUEHL, "heiße Düse: nichts bewegt sich");
   elt.ext[1].temp = 40;
   elt_tick(1000);
-  CHECK(EL.ph == EL_HOME && strstr(EL.letzter, "G28 I") && strstr(EL.letzter, " J"), "antasten mit eigenem Punkt, nie in der Mitte");
+  CHECK(EL.ph == EL_HOME && strstr(EL.letzter, "SET_KINEMATIC_POSITION\nG28 X Y\nT1 A0"), "Kopf holen, ohne die Höhe anzutasten");
   elt_ok(true, "");
   elt_tick(3000);
-  CHECK(EL.ph == EL_BAHN && EL.kopf == 1 && strstr(EL.letzter, "Z45.0 F900\nG1 X") && strstr(EL.letzter, "CURRENT=0.80"), "erst über die Teile, dann hinter ihnen absetzen, weniger Strom");
+  CHECK(EL.ph == EL_BAHN && EL.kopf == 1 && strstr(EL.letzter, "F6000\nG1 Z45.0"), "hinter die Teile fahren, erst dann das Bett heben");
+  elt_ok(true, "");
+  CHECK(strstr(EL.letzter, "G1 Z1.5") && strstr(EL.letzter, "CURRENT=0.80"), "absetzen, weniger Strom");
   float y = 999;
   bool runter = true, vorne = false, einmessen = false;
   while (EL.ph == EL_BAHN && EL.bahn == 0) {
@@ -6793,6 +6798,20 @@ int ui_endless_test(void) {
   elt_ok(false, "Move out of range");
   CHECK(EL.ph == EL_HALT && !EL.geschoben, "Fehler beim Schieben: anhalten, Strom zurück");
   BIS_KUEHL();
+  g_cfg.endless_geprueft = 0;
+  elt.bed.temp = 29;
+  elt_tick(1000), elt_ok(true, ""), elt_tick(3000), elt_ok(true, "");
+  elt_tick(600000);
+  CHECK(EL.ph == EL_FRAGE && !strstr(EL.letzter, "Z1.5"), "erstes Mal: über den Teilen halten und fragen");
+  g_cfg.path[0] = 0; // im Test nichts speichern
+  el_steht_cb(NULL);
+  CHECK(EL.ph == EL_BAHN && strstr(EL.letzter, "Z1.5") && g_cfg.endless_geprueft, "nach dem Ja geht es weiter, gefragt wird nur einmal");
+  BIS_KUEHL();
+  state_lock(), g_state.pos[2] = 90, state_unlock();
+  elt.bed.temp = 29;
+  elt_tick(1000);
+  CHECK(EL.ph == EL_HALT, "Bett steht woanders als nach dem Druck: nichts bewegt sich");
+  BIS_KUEHL();
   elt_job(JOB_PRINTING);
   CHECK(EL.ph == EL_AUS, "fremder Druck beendet den Ablauf");
   elt_anfang(3), elt_ok(true, ""), elt_foto(0, 1);
@@ -6830,11 +6849,12 @@ int ui_endless_live(void) { // 1 läuft, 0 fertig, -1 hängt oder abgebrochen
     return el_an() ? 1 : -1;
   }
   EL.vor += 200; // Wartezeiten laufen fünfmal so schnell
+  if (EL.ph == EL_FRAGE) el_steht_cb(NULL);
   if (EL.ph != zuletzt) printf("Phase %d\n", zuletzt = EL.ph);
   if (EL.ph == EL_ENDE) return EL.fertig == 3 && EL.geraeumt == 2 && !EL.nachgeschoben ? 0 : -1;
   return EL.ph == EL_AUS || EL.ph == EL_HALT || lv_tick_elaps(los) > 240000 ? -1 : 1;
 }
-// Bilder für die Anleitung, 0–8
+// Bilder für die Anleitung, 0–9
 static void elt_zeigen(int was) {
   if (was == 0) {
     el_open((lv_event_t *)&elt); // nur „vom Benutzer“, das Ereignis wird nicht gelesen
@@ -6853,6 +6873,14 @@ static void elt_zeigen(int was) {
   elt_anfang(8), elt_ok(true, ""), elt_foto(0, 1);
   if (was == 8) { elt_job(JOB_PRINTING); EL.lage_da = true; ov_open(24, "", true); el_ansicht(); return; }
   elt_druck(), elt_foto(70, 1);
+  if (was == 9) {
+    g_cfg.endless_geprueft = 0;
+    elt.bed.temp = 29;
+    elt_tick(1000), elt_ok(true, ""), elt_tick(3000), elt_ok(true, "");
+    elt_zu();
+    el_ansicht();
+    return;
+  }
   state_lock(), g_state.bed.temp = 41, state_unlock();
   if (was >= 3) {
     elt.bed.temp = 29;

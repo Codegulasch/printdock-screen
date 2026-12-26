@@ -2,13 +2,13 @@
 //
 // Grundregeln:
 // - Im Zweifel ist die Platte NICHT frei. Ohne Bild, ohne KI oder nach einem Fehler startet nichts von selbst.
-// - G28 tastet mit geladener Höhenkarte in der Bettmitte an, also im Teil. Darum immer mit eigenem, freiem Punkt (I, J).
+// - Solange Teile liegen, wird die Höhe nicht angetastet (el_anfang). Danach nur an einem Punkt, der frei war (G28 I J): ohne Angabe tastet G28 in der Bettmitte an.
 // - Nach jeder Bahn wird X/Y vorne neu eingemessen: hat der Kopf beim Schieben Schritte verloren, führe er sonst hinten in die Ablagen.
 // - Kein Zustand überlebt einen Neustart: danach passiert nichts von selbst.
 
 // Maße des Kopfs. Die Düse steht etwa 5 mm tiefer als das Gehäuse (gemessen), der Umriss ist großzügig angenommen.
 #define EL_UMRISS 45.f    // so weit um die Düse herum muss beim Absenken alles frei sein
-#define EL_DUESE 1.f      // Abstand Düse zu Platte beim Schieben
+#define EL_DUESE 1.5f     // Abstand Düse zu Platte beim Schieben
 #define EL_FLACH 10.f     // niedrigere Teile trifft das Gehäuse nicht sicher
 #define EL_HOCH 120.f     // höhere Teile kippen eher, als dass sie rutschen
 #define EL_HUB 15.f       // so weit über dem höchsten Teil fährt der Kopf zurück
@@ -174,7 +174,7 @@ static int el_vergleich(const el_foto_t *ref, int nref, const el_foto_t *f, int 
 #define EL_ANDERS 3 // ab so vielen Kästchen am Stück liegt etwas da (etwa 1 cm)
 
 // ---- Ablauf
-typedef enum { EL_AUS, EL_FAHRT, EL_REF, EL_START, EL_DRUCK, EL_VORHER, EL_KUEHL, EL_HOME, EL_HOLEN, EL_BAHN, EL_POSE, EL_FOTO, EL_KI, EL_PLATTE, EL_FREI, EL_HALT, EL_LERNEN, EL_ENDE } el_ph_t;
+typedef enum { EL_AUS, EL_FAHRT, EL_REF, EL_START, EL_DRUCK, EL_VORHER, EL_KUEHL, EL_HOME, EL_HOLEN, EL_BAHN, EL_FRAGE, EL_POSE, EL_FOTO, EL_KI, EL_PLATTE, EL_FREI, EL_HALT, EL_LERNEN, EL_ENDE } el_ph_t;
 typedef struct { char id[48], name[96]; float est; } el_job_t;
 static struct {
   el_ph_t ph, gezeigt;
@@ -223,7 +223,8 @@ static void el_phase(el_ph_t p) {
   EL.seit = el_ms();
   EL.wartet = false;
   EL.will_foto = false;
-  if (p != EL_AUS) pds_log("endless: Phase %d", p);
+  static const char *const n[] = { "aus", "Platte anfahren", "Foto leere Platte", "Start", "Druck", "Foto mit Teil", "abkühlen", "Kopf holen", "Kopf noch einmal holen", "schieben", "Frage: steht der Kopf richtig?", "Fotostellung", "Foto danach", "KI", "Druckplatte", "frei", "angehalten", "Aussehen merken", "fertig" };
+  if (p != EL_AUS) pds_log("endless: Phase %s", n[p]);
 }
 static void el_befehl(const char *fmt, ...) {
   va_list a;
@@ -231,6 +232,10 @@ static void el_befehl(const char *fmt, ...) {
   vsnprintf(EL.letzter, sizeof EL.letzter, fmt, a);
   va_end(a);
   EL.tag = EL.tag < TAG_EL || EL.tag >= TAG_EL + 49 ? TAG_EL : EL.tag + 1; // so zählt eine späte Antwort von vorher nicht mit
+  char p[sizeof EL.letzter];
+  snprintf(p, sizeof p, "%s", EL.letzter);
+  for (char *c = p; *c; c++) if (*c == '\n') *c = '|';
+  pds_log("endless: sendet %s", p);
   EL.wartet = true;
   EL.befehl_zeit = el_ms();
   mr_gcode_tag(EL.tag, "%s", EL.letzter);
@@ -282,23 +287,43 @@ static void el_halt(bool nochmal, const char *fmt, ...) { // wartet auf den Mens
   alarm_show(false, "Platte prüfen", EL.grund);
 }
 
-// Bahn: absetzen hinter den Teilen, in Stücken nach vorne, anheben, vorne neu einmessen
+// Bahn: über den Teilen nach hinten, absetzen, in Stücken nach vorne, anheben, vorne neu einmessen
 static float el_y0(void) { return EL.lage.y1 + EL_UMRISS; }
 static float el_hoch(void) { return fmaxf(EL.lage.hoehe + EL_HUB, ST_HUB); }
 static int el_stuecke(void) { return (int)ceilf(el_y0() / EL_SCHRITT); }
+static int el_heben(void) { return el_stuecke() + 2; } // Teil 0 anfahren, 1 absetzen, dann die Stücke, zuletzt anheben
 static void el_schieben(void) {
   char s[160];
-  if (EL.teil == 0) {
+  if (EL.teil == 0) el_befehl("G90\nG1 X%.1f Y%.1f F6000\nG1 Z%.1f F900\nM400", EL.lage.bahn[EL.bahn], el_y0(), el_hoch()); // erst fahren, dann das Bett heben
+  else if (EL.teil == 1) {
     el_strom(s, sizeof s, EL_STROM);
     EL.geschoben = true;
-    el_befehl("G90\nG1 Z%.1f F900\nG1 X%.1f Y%.1f F6000\nG1 Z%.1f F600\nM400\n%s", el_hoch(), EL.lage.bahn[EL.bahn], el_y0(), EL_DUESE, s);
-  } else if (EL.teil <= el_stuecke()) {
-    float y = el_y0() - EL.teil * EL_SCHRITT;
+    el_befehl("G90\nG1 Z%.1f F600\nM400\n%s", EL_DUESE, s);
+  } else if (EL.teil < el_heben()) {
+    float y = el_y0() - (EL.teil - 1) * EL_SCHRITT;
     el_befehl("G90\nG1 Y%.1f F2400\nM400", y < 0 ? 0 : y);
   } else {
     el_strom(s, sizeof s, 1.2f);
     el_befehl("G90\nG1 Z%.1f F900\nM400\n%s\nG28 X Y\nM400", el_hoch(), s);
   }
+}
+// Solange Teile auf der Platte liegen, wird die Höhe nie angetastet: PRINT_END stellt das Bett auf Z 200 und schaltet nur die Motoren ab.
+// SET_KINEMATIC_POSITION ohne Werte erklärt die letzte bekannte Position wieder für gültig. Sackt das Bett etwas ab, wird der Abstand nur größer.
+static void el_anfang(void) {
+  state_lock();
+  bool da = g_state.has_pos && fabsf(g_state.pos[2] - EL_FOTO_Z) < 4;
+  float z = g_state.pos[2];
+  int t = g_state.active_tool;
+  state_unlock();
+  if (!da) {
+    el_halt(false, "Das Bett steht nicht da, wo es nach dem Druck sein sollte (Z %.0f statt %.0f). Bitte von Hand abräumen.", z, EL_FOTO_Z);
+    return;
+  }
+  EL.pose = false;
+  el_phase(EL_HOME);
+  EL.teil = 0;
+  pds_log("endless: Teile bis Y %.0f, %.0f mm hoch, %d Bahnen, erste bei X %.0f, absetzen bei Y %.0f", EL.lage.y1, EL.lage.hoehe, EL.lage.n, EL.lage.bahn[0], el_y0());
+  el_befehl("M107\nM106 P2 S0\nSET_KINEMATIC_POSITION\nG28 X Y\nT%d A0\nM400", t < 0 ? 0 : t);
 }
 static void el_platte_ok(void) {
   EL.geraeumt++;
@@ -330,14 +355,18 @@ static void el_antwort(const state_t *st) {
     case EL_HOME: EL.teil = 1; EL.seit = el_ms(); break; // el_tick prüft jetzt, ob ein Kopf im Schlitten sitzt
     case EL_HOLEN: el_phase(EL_BAHN); EL.bahn = EL.teil = 0; el_schieben(); break;
     case EL_BAHN:
-      if (EL.stopp && EL.teil <= el_stuecke()) EL.teil = el_stuecke(); // nur noch anheben
+      if (EL.stopp && EL.teil < el_heben()) EL.teil = el_heben() - 1; // nur noch anheben
       else if (EL.stopp) {
         EL.geschoben = false;
         el_beenden();
         notice("Endless Print beendet", "Der Kopf ist angehoben. Sieh nach der Platte, bevor du wieder druckst.");
         return;
       }
-      if (EL.teil++ > el_stuecke()) {
+      if (EL.teil == 0 && !g_cfg.endless_geprueft) { // beim allerersten Mal schaut ein Mensch, ob der Kopf richtig steht
+        el_phase(EL_FRAGE);
+        break;
+      }
+      if (EL.teil++ >= el_heben()) {
         EL.geschoben = false;
         EL.teil = 0;
         if (++EL.bahn >= EL.lage.n) {
@@ -586,11 +615,8 @@ static void el_schritt(const state_t *st) {
       bool kalt = true;
       for (int i = 0; i < PDS_TOOLS; i++) kalt &= !st->ext[i].present || st->ext[i].temp < 60;
       if (st->bed.temp > g_cfg.endless_temp || !kalt) break;
-      EL.pose = false;
-      el_phase(EL_HOME);
-      EL.teil = 0;
       ui_wake(); // jetzt bewegt sich etwas, „Stopp“ muss zu sehen sein
-      el_befehl("M107\nM106 P2 S0\nG28 I%.0f J%.0f\nG90\nG1 Z%.1f F900\nM400", EL.lage.tx, EL.lage.ty, el_hoch());
+      el_anfang();
       break;
     }
     case EL_HOME: {
@@ -634,11 +660,7 @@ static void el_stopp_cb(lv_event_t *e) {
   notice("Endless Print beendet", kopf ? "Der Drucker macht seinen angefangenen Schritt noch fertig. Sieh nach der Platte, bevor du wieder druckst." : "Es startet nichts mehr von selbst. Sieh nach der Platte, bevor du wieder druckst.");
 }
 static void el_jetzt_ja(void) {
-  if (EL.ph != EL_KUEHL) return;
-  EL.pose = false;
-  el_phase(EL_HOME);
-  EL.teil = 0;
-  el_befehl("M107\nM106 P2 S0\nG28 I%.0f J%.0f\nG90\nG1 Z%.1f F900\nM400", EL.lage.tx, EL.lage.ty, el_hoch());
+  if (EL.ph == EL_KUEHL) el_anfang();
 }
 static void el_jetzt_cb(lv_event_t *e) {
   (void)e;
@@ -663,6 +685,15 @@ static void el_nochmal_cb(lv_event_t *e) {
   EL.pose = false;
   el_phase(EL_HOLEN);
   el_befehl("T%d A0\nM400", EL.kopf);
+}
+static void el_steht_cb(lv_event_t *e) {
+  (void)e;
+  if (EL.ph != EL_FRAGE) return;
+  g_cfg.endless_geprueft = 1;
+  config_save();
+  el_phase(EL_BAHN);
+  EL.teil = 1;
+  el_schieben();
 }
 static void el_sofort_cb(lv_event_t *e) { (void)e; if (EL.ph == EL_FREI) el_los(); }
 static void el_ende_cb(lv_event_t *e) { (void)e; el_beenden(); }
@@ -743,9 +774,9 @@ static void el_werte(void) {
   } else if (EL.ph == EL_BAHN) {
     snprintf(t, sizeof t, "Bahn %d von %d", EL.bahn + 1, EL.lage.n);
     lv_label_set_text(EL.gross, t);
-    int p = LV_CLAMP(0, 100 * EL.teil / (el_stuecke() + 1), 100);
+    int p = LV_CLAMP(0, 100 * (EL.teil - 1) / el_stuecke(), 100);
     if (p != EL.gemalt) el_malen(1, (EL.gemalt = p) / 100.f);
-    lv_bar_set_value(EL.bar, 100 * (EL.bahn * (el_stuecke() + 2) + EL.teil) / (EL.lage.n * (el_stuecke() + 2)), LV_ANIM_OFF);
+    lv_bar_set_value(EL.bar, 100 * (EL.bahn * (el_heben() + 1) + EL.teil) / (EL.lage.n * (el_heben() + 1)), LV_ANIM_OFF);
   } else if (EL.ph == EL_FREI) {
     int s = EL_WARTEN - (int)(el_dauer() / 1000);
     snprintf(t, sizeof t, "Startet in %d s", s < 0 ? 0 : s);
@@ -762,16 +793,16 @@ static void el_ansicht(void) {
   }
   char t[260], d[32];
   bool kuehlt = EL.ph == EL_KUEHL || EL.ph == EL_VORHER;
-  snprintf(t, sizeof t, "%s", EL.ph == EL_FAHRT || EL.ph == EL_REF ? "Leere Platte fotografieren" : EL.ph == EL_DRUCK ? "Endless Print läuft" : kuehlt ? "Platte kühlt ab" : EL.ph == EL_HOME || EL.ph == EL_HOLEN || EL.ph == EL_BAHN ? "Teile abräumen"
+  snprintf(t, sizeof t, "%s", EL.ph == EL_FAHRT || EL.ph == EL_REF ? "Leere Platte fotografieren" : EL.ph == EL_DRUCK ? "Endless Print läuft" : kuehlt ? "Platte kühlt ab" : EL.ph == EL_FRAGE ? "Steht der Kopf richtig?" : EL.ph == EL_HOME || EL.ph == EL_HOLEN || EL.ph == EL_BAHN ? "Teile abräumen"
            : EL.ph == EL_FREI ? "Platte ist frei" : EL.ph == EL_HALT ? "Platte prüfen" : EL.ph == EL_ENDE ? "Endless Print fertig" : "Platte wird geprüft");
   lv_obj_t *b = ov_open(24, t, true), *l, *r;
   EL.gezeigt = EL.ph;
   EL.gross = EL.klein = EL.bar = EL.malerei = NULL;
   EL.gemalt = -1;
   el_seiten(b, &l, &r);
-  if (EL.ph == EL_KUEHL || EL.ph == EL_VORHER || EL.ph == EL_HOME || EL.ph == EL_HOLEN || EL.ph == EL_BAHN || EL.ph == EL_FAHRT || EL.ph == EL_DRUCK || EL.ph == EL_ENDE) {
+  if (EL.ph == EL_KUEHL || EL.ph == EL_VORHER || EL.ph == EL_HOME || EL.ph == EL_HOLEN || EL.ph == EL_BAHN || EL.ph == EL_FRAGE || EL.ph == EL_FAHRT || EL.ph == EL_DRUCK || EL.ph == EL_ENDE) {
     EL.malerei = bild_neu(l, 206, 162, &EL.b);
-    el_malen(EL.ph == EL_FAHRT || (EL.ph == EL_ENDE && EL.letztes) ? 2 : EL.ph == EL_HOLEN || EL.ph == EL_BAHN ? 1 : 0, 0);
+    el_malen(EL.ph == EL_FAHRT || (EL.ph == EL_ENDE && EL.letztes) ? 2 : EL.ph == EL_HOLEN || EL.ph == EL_BAHN || EL.ph == EL_FRAGE ? 1 : 0, 0);
   } else el_kamerabild(l, EL.ph == EL_HALT && EL.pose);
 
   if (EL.ph != EL_FAHRT && EL.ph != EL_REF && EL.ph != EL_ENDE && EL.ph != EL_FREI) {
@@ -820,6 +851,14 @@ static void el_ansicht(void) {
         lv_obj_set_style_bg_color(EL.bar, C(C_AKZENT), LV_PART_INDICATOR);
       }
       el_fuss("Stopp", B_RED, el_stopp_cb, 1);
+      break;
+    case EL_FRAGE:
+      el_text(r, "Hängt er ganz hinter den Teilen?", &kz_18b, C_TINTE);
+      snprintf(t, sizeof t, "Als Nächstes kommt das Bett hoch, dann schiebt er nach vorne. Zwischen Gehäuse und Teil muss Luft sein, geplant sind %.0f mm von der Düse.", EL_UMRISS);
+      el_text(r, t, &kz_13, C_TINTE);
+      el_text(r, "Wird nur beim ersten Mal gefragt.", &kz_13, C_MATT);
+      el_fuss("Nein, Stopp", B_RED, el_stopp_cb, 1);
+      el_fuss("Ja, abräumen", B_GO, el_steht_cb, 1);
       break;
     case EL_POSE:
     case EL_FOTO:

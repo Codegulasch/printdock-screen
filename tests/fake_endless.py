@@ -19,16 +19,19 @@ def zeile(l):
     if c == "G28":
         xy = "X" in w or "Y" in w
         if not xy:
+            if S["teil"]: fehlt("Höhe angetastet, solange ein Teil liegt")
             i, j = p.get("I", 135), p.get("J", 135) # mit Höhenkarte: Bettmitte
             if S["teil"] and 40 < i < 230 and 75 < j < 195: fehlt("G28 tastet im Teil an")
             S["homed"] = "xyz"; S["z"] = 10.0
             if S["kopf"] is None: S["kopf"] = 1
+        if xy and "z" not in S["homed"]: S["z"] += 5; S["homed"] = "xy"  # die Firmware senkt dann das Bett
         S["x"] = S["y"] = 5.0
+    elif c == "SET_KINEMATIC_POSITION": S["homed"] = "xyz"
     elif c == "G1":
         if not S["homed"]: raise ValueError("Must home axis first")
         x, y, z = p.get("X", S["x"]), p.get("Y", S["y"]), p.get("Z", S["z"])
         if S["teil"] and z < 14 and ("X" in p and "Y" in p): fehlt("quer durch das Teil")
-        if S["teil"] and "Z" in p and z < 14 and S["y"] < 190: fehlt("setzt auf dem Teil auf")
+        if S["teil"] and "Z" in p and z < 14 and S["y"] < 193: fehlt("setzt auf dem Teil auf")
         if S["teil"] and z < 6 and y < S["y"] and y == 0: S["teil"] = False; log("ok     Teil vom Bett geschoben")
         S["x"], S["y"], S["z"] = x, y, z
     elif c == "PARK_EXTRUDER": S["kopf"] = None
