@@ -433,6 +433,8 @@ static void poll_once(void) {
     g_state.ext[i].present = e && cJSON_GetArraySize(e) > 0;
     g_state.ext[i].temp = (float)num(e, "temperature", 0);
     g_state.ext[i].target = (float)num(e, "target", 0);
+    const char *ks = str(e, "state"); // Halter-Erkennung (park_detector)
+    g_state.halter[i] = !ks ? 0 : !strcmp(ks, "PARKED") ? 1 : !strcmp(ks, "ACTIVATE") ? 2 : 3;
   }
   cJSON *b = obj(st, "heater_bed");
   g_state.bed.present = b && cJSON_GetArraySize(b) > 0;
@@ -536,6 +538,9 @@ static void poll_once(void) {
   }
   cJSON *gm = obj(st, "gcode_move");
   g_state.speed_factor = (float)num(gm, "speed_factor", 1);
+  cJSON *gp = obj(gm, "gcode_position");
+  g_state.has_pos = cJSON_GetArraySize(gp) >= 3;
+  for (int i = 0; i < 3 && g_state.has_pos; i++) g_state.pos[i] = (float)cJSON_GetArrayItem(gp, i)->valuedouble;
   g_state.extrude_factor = (float)num(gm, "extrude_factor", 1);
   cJSON *ho = obj(gm, "homing_origin");
   g_state.z_offset = cJSON_IsArray(ho) && cJSON_GetArraySize(ho) >= 3 ? (float)cJSON_GetArrayItem(ho, 2)->valuedouble : 0;

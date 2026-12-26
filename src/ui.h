@@ -14,6 +14,7 @@ void ui_wake(void);
 void ui_debug_open(int what); // Simulator: 0 Verbindungen, 1 Filament-Editor, 2 schließen, 3 Anpassen, 4 Datei, 5 Spule, 10–12 Reiter
 int ui_spool_step(int how);
 int ui_komfort_test(void);
+int ui_steuern_test(void);
 int ui_pause_test(const char *file);
 int ui_busy_test(void);
 int ui_flow_step(bool abort_second); // nur für den Ablauf-Test; 4 = zu Ende

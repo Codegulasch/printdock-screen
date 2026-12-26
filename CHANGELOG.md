@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.1
+
+- **Sicherheitsfehler behoben:** Die Pfeile für das Bett waren vertauscht, „hoch“ fuhr nach unten und umgekehrt. Jetzt fährt das Bett in die Richtung, die der Pfeil zeigt.
+- **Grenzen beim Verfahren:** Große Schritte halten 5 mm vor der Düse an, tiefer als 0 geht es nie. Hinten stoppt der Kopf vor den Ablagen.
+- **Köpfe holen und ablegen:** Kopf 1 bis 4 und „Ablegen“ auf der Seite Steuern. Das Bett senkt sich vorher auf mindestens 20 mm Abstand. Klappt es nicht, steht der Grund da.
+- **Seite Steuern mit Bild des Druckers:** Bett, Kopf und Ablagen stehen dort, wo sie wirklich sind. Vorheizen, Lüfter, Licht und Motoren aus liegen unter „Mehr“.
+
 ## 0.16.0
 
 - **Später starten:** Beim Vorbereiten eine Uhrzeit wählen. Vorher bestätigst du mit Kamerabild, dass die Platte frei ist. Läuft bis dahin etwas anderes, ist ein Kopf leer oder meldet der U1 ein Problem, fällt der Start aus, und das Display sagt warum. Der Plan gilt bis zum Neustart des Displays.

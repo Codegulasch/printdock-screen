@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define PDS_VERSION "0.16.0"
+#define PDS_VERSION "0.16.1"
 #define PDS_TOOLS 4
 
 typedef enum { KLIPPY_UNKNOWN, KLIPPY_READY, KLIPPY_STARTUP, KLIPPY_SHUTDOWN, KLIPPY_ERROR, KLIPPY_OFFLINE } klippy_t;
@@ -83,6 +83,9 @@ typedef struct {
   heater_t bed;
   int active_tool;         // -1 unbekannt
   bool homed_xyz;
+  float pos[3];            // Position in mm (gcode_move.gcode_position); Z = Abstand Düse zu Bett
+  bool has_pos;
+  int8_t halter[PDS_TOOLS]; // 0 unbekannt, 1 abgelegt, 2 im Schlitten, 3 sitzt nicht richtig
   float fan;               // 0..1
   float speed_factor;      // 1.0 = 100 %
   float extrude_factor;    // 1.0 = 100 %

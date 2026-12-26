@@ -86,6 +86,9 @@ static void sim_state(int variant) {
   g_state.bed = (heater_t){ 60.1f, 60, true };
   g_state.active_tool = 0;
   g_state.homed_xyz = true;
+  g_state.has_pos = true;
+  g_state.pos[0] = 150, g_state.pos[1] = 120, g_state.pos[2] = 60;
+  for (int i = 0; i < 4; i++) g_state.halter[i] = i ? 1 : 2;
   g_state.speed_factor = 1.0f;
   g_state.extrude_factor = 1.0f;
   g_state.z_offset = -0.02f;
@@ -258,6 +261,11 @@ static int run_flow(const char *url) {
     puts(ok ? "FERTIG" : "FEHLER");
     return !ok;
   }
+  if (getenv("PDS_STEUERN")) { // Richtungen und Grenzen der Handsteuerung – ohne Drucker
+    int ok = ui_steuern_test();
+    puts(ok ? "FERTIG" : "FEHLER");
+    return !ok;
+  }
   mr_start(url, "");
   for (int i = 0; i < 40; i++) pump(50), ui_update(false);
   if (getenv("PDS_BUSY")) { // Anzeige „läuft gerade“
@@ -367,6 +375,7 @@ static int run_sim(const char *dir) {
     { PAGE_JOBS, 89, "d2-spaeter-starten", 1 }, { PAGE_START, 90, "d3-geplant", 1 }, { PAGE_START, 91, "d4-stromausfall", 1 },
     { PAGE_START, 75, "b6-heizt-auf", 0 }, { PAGE_START, 76, "b7-pause-hinweis", 0 }, { PAGE_START, 77, "b8-stoerung", 0 }, { PAGE_START, 74, "b5-start-ohne-printdock", 1 },
     { PAGE_JOBS, 54, "96-vorbereiten-pause", 1 }, { PAGE_JOBS, 55, "97-pause-schicht-waehlen", 1 },
+{ PAGE_CONTROL, 190, "e1-steuern-mehr", 1 },
     { PAGE_MAINT, 56, "98-laeuft-heizt", 1 }, { PAGE_MAINT, 57, "99-laeuft-messen", 1 },
   };
   for (unsigned i = 0; i < sizeof shots / sizeof *shots; i++) {

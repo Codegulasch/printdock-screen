@@ -3041,7 +3041,8 @@ static void page_jobs(lv_obj_t *p) {
 
 // ---------------------------------------------------------------- Seite: Wartung (Kalibrieren und Wartung aus PrintDock)
 
-enum { TAG_MESH = 201, TAG_MESH_PLATE = 202, TAG_SHAPER = 203, TAG_PA = 205, TAG_XY1 = 211, TAG_XY2 = 212, TAG_XY_PLATE = 213, TAG_SC1 = 221, TAG_SC2 = 222, TAG_SC3 = 223, TAG_VIB = 206 };
+enum { TAG_MESH = 201, TAG_MESH_PLATE = 202, TAG_SHAPER = 203, TAG_PA = 205, TAG_XY1 = 211, TAG_XY2 = 212, TAG_XY_PLATE = 213, TAG_SC1 = 221, TAG_SC2 = 222, TAG_SC3 = 223, TAG_VIB = 206, TAG_KOPF = 231 };
+static void kopf_fertig(const state_t *st); // Seite Steuern: Kopf geholt oder abgelegt
 static struct {
   lv_obj_t *state_lbl, *quit_btn, *cal_btn[6], *cal_karte[6], *vib_btn, *pd_box;
   int running; // laufender Ablauf (TAG_…), 0 = keiner
@@ -3411,6 +3412,7 @@ static void cal_check(const state_t *st) {
   if (st->done_tag == 301 /* TAG_PRINT */ && !st->done_ok) mr_gcode("SET_PAUSE_AT_LAYER ENABLE=0 LAYER=0");
   char t[240];
   switch (st->done_tag) {
+    case TAG_KOPF: kopf_fertig(st); return;
     case TAG_XY1:
       if (st->done_ok)
         confirm_ex("Druckplatte abnehmen", "Die Düsen sind vorbereitet. Jetzt die Druckplatte abnehmen – der U1 tastet die Düsen am Bett ab. Dann „Weiter“.", "Weiter", B_GO, xy_plate, "Abbrechen", xy_abort), M.wait = "wartet: Druckplatte abnehmen";
@@ -3726,122 +3728,7 @@ static void update_maint(const state_t *st) {
 
 // ---------------------------------------------------------------- Seite: Steuerung
 
-static struct {
-  lv_obj_t *step_btn[4], *move_btn[8], *fan_btn[3], *light_btn;
-  int step, fan_sel;
-} K;
-static const float steps[4] = { 0.1f, 1, 10, 50 };
-
-static void step_cb(lv_event_t *e) {
-  K.step = (int)(intptr_t)lv_event_get_user_data(e);
-  for (int i = 0; i < 4; i++) {
-    lv_obj_remove_style(K.step_btn[i], &st_btn_go, 0);
-    if (i == K.step) lv_obj_add_style(K.step_btn[i], &st_btn_go, 0);
-  }
-}
-static void jog_cb(lv_event_t *e) {
-  const char *ax = lv_event_get_user_data(e); // "X+", "Z-" …
-  state_lock();
-  bool homed = g_state.homed_xyz;
-  state_unlock();
-  if (!homed) {
-    toast("Zuerst in die Grundstellung fahren");
-    return;
-  }
-  float d = steps[K.step] * (ax[1] == '-' ? -1 : 1);
-  int f = ax[0] == 'Z' ? 600 : 6000;
-  mr_gcode("G91\nG1 %c%.1f F%d\nG90", ax[0], d, f);
-}
-static void home_cb(lv_event_t *e) { (void)e; mr_gcode("G28"); toast("Fährt in die Grundstellung …"); }
-static void motors_cb(lv_event_t *e) { (void)e; mr_gcode("M84"); toast("Motoren aus"); }
-static void fan_cb(lv_event_t *e) {
-  static const char *g[3] = { "M107", "M106 S128", "M106 S255" };
-  mr_gcode("%s", g[(int)(intptr_t)lv_event_get_user_data(e)]);
-}
-
-static lv_obj_t *small_btn(lv_obj_t *parent, const char *txt, btn_kind_t k, lv_event_cb_t cb, void *ud, int w, int h) {
-  lv_obj_t *b = button(parent, txt, k, cb, ud);
-  lv_obj_set_size(b, w, h);
-  return b;
-}
-
-// Beschriftung und eine Reihe gleich breiter Knöpfe
-static lv_obj_t *wahl(lv_obj_t *parent, const char *txt) {
-  lv_obj_t *c = col(parent, 3);
-  lv_obj_set_size(c, lv_pct(100), LV_SIZE_CONTENT);
-  lv_obj_t *l = label(c, txt, &kz_13, C_MATT);
-  lv_obj_set_width(l, lv_pct(100));
-  return row(c, 4);
-}
-static lv_obj_t *wahl_btn(lv_obj_t *r, const char *txt, lv_event_cb_t cb, void *ud) {
-  lv_obj_t *b = small_btn(r, txt, B_NORMAL, cb, ud, 10, 42);
-  lv_obj_set_flex_grow(b, 1);
-  return b;
-}
-static void page_control(lv_obj_t *p) {
-  lv_obj_t *c = col(p, 8);
-  lv_obj_set_size(c, lv_pct(100), lv_pct(100));
-  lv_obj_t *r = row(c, 14);
-  lv_obj_set_flex_grow(r, 1);
-  // Pfeile: Fläche links, Höhe rechts daneben
-  lv_obj_t *pad = box(r);
-  lv_obj_set_size(pad, 218, lv_pct(100));
-  static const struct { const lv_image_dsc_t *bild; const char *achse; int x, y; } pf[6] = {
-    { &sym_hoch, "Y+", 1, 0 }, { &sym_links, "X-", 0, 1 }, { &sym_rechts, "X+", 2, 1 }, { &sym_runter, "Y-", 1, 2 }, { &sym_hoch, "Z+", 3, 0 }, { &sym_runter, "Z-", 3, 2 } };
-  for (int i = 0; i < 6; i++) {
-    lv_obj_t *b = small_btn(pad, "", B_NORMAL, jog_cb, (void *)pf[i].achse, 50, 64);
-    lv_obj_set_pos(b, pf[i].x * 56, pf[i].y * 69);
-    lv_obj_t *im = lv_image_create(b);
-    lv_image_set_src(im, pf[i].bild);
-    lv_obj_set_style_image_recolor(im, C(C_TINTE), 0);
-    lv_obj_set_style_image_recolor_opa(im, LV_OPA_COVER, 0);
-    lv_obj_center(im);
-    K.move_btn[i] = b;
-  }
-  lv_obj_set_pos(label(pad, "Fläche", &kz_13, C_MATT), 61, 93);
-  lv_obj_set_pos(label(pad, "Höhe", &kz_13, C_MATT), 178, 93);
-  // Schritt, Vorheizen, Lüfter
-  lv_obj_t *right = col(r, 0);
-  lv_obj_set_flex_grow(right, 1);
-  lv_obj_set_height(right, lv_pct(100));
-  lv_obj_set_flex_align(right, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-  lv_obj_t *sr = wahl(right, "Schritt in mm");
-  static const char *sl[] = { "0,1", "1", "10", "50" };
-  for (int i = 0; i < 4; i++) K.step_btn[i] = wahl_btn(sr, sl[i], step_cb, (void *)(intptr_t)i);
-  lv_obj_t *hr = wahl(right, "Vorheizen");
-  wahl_btn(hr, "PLA", pla_cb, NULL);
-  wahl_btn(hr, "PETG", petg_cb, NULL);
-  wahl_btn(hr, "Aus", cool_cb, NULL);
-  lv_obj_t *lr = wahl(right, "Lüfter");
-  static const char *ll[] = { "Aus", "50 %", "100 %" };
-  for (int i = 0; i < 3; i++) K.fan_btn[i] = wahl_btn(lr, ll[i], fan_cb, (void *)(intptr_t)i);
-  K.fan_sel = -1;
-  lv_obj_t *br = row(c, 6);
-  K.move_btn[6] = button(br, "Grundstellung", B_NORMAL, home_cb, NULL);
-  K.light_btn = button(br, "Licht", B_NORMAL, light_cb, NULL);
-  K.move_btn[7] = button(br, "Motoren aus", B_NORMAL, motors_cb, NULL);
-  lv_obj_set_flex_grow(K.move_btn[6], 1);
-  lv_obj_set_flex_grow(K.light_btn, 1);
-  lv_obj_set_flex_grow(K.move_btn[7], 1);
-  K.step = 2;
-  lv_obj_add_style(K.step_btn[2], &st_btn_go, 0);
-}
-
-static void update_control(const state_t *st) {
-  bool printing = st->job == JOB_PRINTING || st->job == JOB_PAUSED;
-  bool ok = st->klippy == KLIPPY_READY && !printing;
-  for (int i = 0; i < 8; i++) enable(K.move_btn[i], ok);
-  lv_label_set_text(title_lbl, printing ? "Steuern gesperrt, Druck läuft" : page_titles[PAGE_CONTROL]);
-  show(K.light_btn, light_available(st));
-  btn_text(K.light_btn, st->light == 1 ? "Licht aus" : "Licht an");
-  int f = st->fan < 0.01f ? 0 : st->fan < 0.75f ? 1 : 2;
-  if (f == K.fan_sel) return;
-  K.fan_sel = f;
-  for (int i = 0; i < 3; i++) {
-    lv_obj_remove_style(K.fan_btn[i], &st_btn_go, 0);
-    if (i == f) lv_obj_add_style(K.fan_btn[i], &st_btn_go, 0);
-  }
-}
+#include "ui_steuern.inc"
 
 // ---------------------------------------------------------------- Seite: Einstellungen
 
@@ -5857,6 +5744,7 @@ void ui_update(bool force) {
     data_want_pd();
   }
 
+  mehr_update(&st);
   switch (cur_page) {
     case PAGE_START: update_start(&st); break;
     case PAGE_FILAMENT: update_filament(&st); break;
@@ -6577,6 +6465,42 @@ int ui_komfort_test(void) {
   CHECK(!pl_lauf, "ausgeschaltet: fragt nur");
   while (dlg) dlg_close(NULL);
 #undef PLAN
+#undef CHECK
+  return bad == 0;
+}
+
+// Test: Pfeile bewegen in die gezeigte Richtung und bleiben in den Grenzen
+int ui_steuern_test(void) {
+#define CHECK(c, t) do { bool ok_ = (c); printf("%s  %s\n", ok_ ? "ok  " : "FEHLT", t); bad += !ok_; } while (0)
+  int bad = 0;
+  float p[3] = { 135, 135, 100 }, z;
+  CHECK(pfeile[4].achse == 2 && pfeile[4].dir < 0 && pfeile[4].bild == &sym_hoch, "Pfeil hoch: Bett hoch, Z wird kleiner");
+  CHECK(pfeile[5].achse == 2 && pfeile[5].dir > 0 && pfeile[5].bild == &sym_runter, "Pfeil runter: Bett runter, Z wird größer");
+  CHECK(!jog_ziel(p, 2, -1, 10, &z) && z == 90, "Bett 10 mm hoch");
+  p[2] = 30;
+  CHECK(!jog_ziel(p, 2, -1, 50, &z) && z == 5, "großer Schritt hält 5 mm vor der Düse");
+  p[2] = 5;
+  CHECK(jog_ziel(p, 2, -1, 10, &z), "großer Schritt nahe der Düse gesperrt");
+  CHECK(!jog_ziel(p, 2, -1, 1, &z) && z == 4, "kleiner Schritt geht weiter");
+  p[2] = .5f;
+  CHECK(!jog_ziel(p, 2, -1, 1, &z) && z == 0, "nie unter 0");
+  p[2] = 0;
+  CHECK(jog_ziel(p, 2, -1, 1, &z), "bei 0 ist Schluss");
+  CHECK(!jog_ziel(p, 2, 1, 50, &z) && z == 50, "Bett runter geht immer");
+  p[2] = 100, p[1] = 260;
+  CHECK(!jog_ziel(p, 1, 1, 50, &z) && z == 270, "hinten Halt vor den Ablagen");
+  p[1] = 332;
+  CHECK(jog_ziel(p, 0, 1, 10, &z) && jog_ziel(p, 0, -1, 10, &z) && jog_ziel(p, 1, 1, 1, &z), "bei den Ablagen kein seitliches Fahren");
+  CHECK(!jog_ziel(p, 1, -1, 10, &z) && z == 270, "bei den Ablagen nur nach vorne");
+  char g[160];
+  float n[3] = { 135, 135, 3 };
+  kopf_befehl(g, sizeof g, 1, true, n);
+  CHECK(!strcmp(g, "G90\nG1 Z20.0 F600\nT1 A0\nM400"), "Kopf holen: erst Bett absenken");
+  n[2] = 200;
+  kopf_befehl(g, sizeof g, -1, true, n);
+  CHECK(!strcmp(g, "PARK_EXTRUDER\nM400"), "Kopf ablegen: Bett ist schon tief genug");
+  kopf_befehl(g, sizeof g, 0, false, n);
+  CHECK(!strncmp(g, "G28\nG90\nG1 Z20.0", 16), "ohne Grundstellung erst G28, dann absenken");
 #undef CHECK
   return bad == 0;
 }
