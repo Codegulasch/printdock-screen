@@ -193,6 +193,7 @@ static struct {
   bool lage_da, sieht, geschoben, pose, nochmal, stopp, versteckt;
   int runde, bahn, teil, kopf, tag;
   bool wartet;            // Befehl läuft
+  bool leerlauf;          // die Leerlauf-Zeit des U1 ist verlängert und muss zurück
   char letzter[500];      // zuletzt gesendeter Befehl
   // Foto
   el_foto_t ref[4];
@@ -257,6 +258,8 @@ static void el_beenden(void) {
     EL.geschoben = false;
   }
   if (EL.ph == EL_KUEHL || EL.ph == EL_VORHER) mr_gcode("M107\nM106 P2 S0");
+  if (EL.leerlauf) mr_gcode("SET_IDLE_TIMEOUT TIMEOUT=300");
+  EL.leerlauf = false;
   el_phase(EL_AUS);
   EL.gezeigt = EL_AUS;
   if (OV.root && OV.kind == 24) ov_close(NULL);
@@ -304,7 +307,7 @@ static void el_schieben(void) {
     el_befehl("G90\nG1 Y%.1f F2400\nM400", y < 0 ? 0 : y);
   } else {
     el_strom(s, sizeof s, 1.2f);
-    el_befehl("G90\nG1 Z%.1f F900\nM400\n%s\nG28 X Y\nM400", el_hoch(), s);
+    el_befehl("G90\nG1 Z%.1f F900\nM400\n%s\nM400", el_hoch(), s); // kein G28 X Y: das vergisst in der Firmware auch die Höhe
   }
 }
 // Solange Teile auf der Platte liegen, wird die Höhe nie angetastet: PRINT_END stellt das Bett auf Z 200 und schaltet nur die Motoren ab.
@@ -314,7 +317,13 @@ static void el_anfang(void) {
   bool da = g_state.has_pos && fabsf(g_state.pos[2] - EL_FOTO_Z) < 4;
   float z = g_state.pos[2];
   int t = g_state.active_tool;
+  bool geparkt = true;
+  for (int i = 0; i < PDS_TOOLS; i++) geparkt &= g_state.halter[i] == 1;
   state_unlock();
+  if (!geparkt) {
+    el_halt(false, "Ein Kopf hängt nicht in seiner Ablage. Bitte Köpfe prüfen und von Hand abräumen.");
+    return;
+  }
   if (!da) {
     el_halt(false, "Das Bett steht nicht da, wo es nach dem Druck sein sollte (Z %.0f statt %.0f). Bitte von Hand abräumen.", z, EL_FOTO_Z);
     return;
@@ -323,10 +332,14 @@ static void el_anfang(void) {
   el_phase(EL_HOME);
   EL.teil = 0;
   pds_log("endless: Teile bis Y %.0f, %.0f mm hoch, %d Bahnen, erste bei X %.0f, absetzen bei Y %.0f", EL.lage.y1, EL.lage.hoehe, EL.lage.n, EL.lage.bahn[0], el_y0());
-  EL.kopf = t < 0 ? 0 : t; // für die KI-Prüfung nachher; beim Schieben bleibt der Schlitten leer
-  el_befehl("M107\nM106 P2 S0\nSET_KINEMATIC_POSITION\nG28 X Y\nPARK_EXTRUDER\nM400");
+  EL.kopf = t < 0 ? 0 : t;
+  // Nach PRINT_END stehen Kopf (X5 Y5) und Bett (Z200) fest, nur die Motoren sind aus. Kein G28: der setzt in der Firmware die Höhe zurück.
+  // Nach 5 Minuten Leerlauf schaltet der U1 die Motoren wieder ab, dann wären alle Achsen verloren: Zeit verlängern.
+  EL.leerlauf = true;
+  el_befehl("M107\nM106 P2 S0\nSET_IDLE_TIMEOUT TIMEOUT=3600\nSET_KINEMATIC_POSITION\nM400");
 }
 static void el_platte_ok(void) {
+  EL.leerlauf = false; // der Befehl zur Plattenprüfung stellt die Zeit zurück
   EL.geraeumt++;
   S.weg = true;
   el_phase(EL.idx >= EL.njob ? EL_ENDE : EL_FREI);
@@ -353,7 +366,7 @@ static void el_antwort(const state_t *st) {
   }
   switch (EL.ph) {
     case EL_FAHRT: el_phase(EL_REF); break;
-    case EL_HOME: EL.teil = 1; EL.seit = el_ms(); break; // el_tick prüft jetzt, ob ein Kopf im Schlitten sitzt
+    case EL_HOME: el_phase(EL_BAHN); EL.bahn = EL.teil = 0; el_schieben(); break;
     case EL_HOLEN: el_phase(EL_BAHN); EL.bahn = EL.teil = 0; el_schieben(); break;
     case EL_BAHN:
       if (EL.stopp && EL.teil < el_heben()) EL.teil = el_heben() - 1; // nur noch anheben
@@ -372,14 +385,14 @@ static void el_antwort(const state_t *st) {
         EL.teil = 0;
         if (++EL.bahn >= EL.lage.n) {
           el_phase(EL_POSE);
-          el_befehl("G90\nG1 Z%.0f F1200\nPARK_EXTRUDER\nG90\nG1 X5 Y5 F6000\nM400", EL_FOTO_Z);
+          el_befehl("G90\nG1 Z%.0f F1200\nG1 X5 Y5 F6000\nM400", EL_FOTO_Z); // wie nach dem Druck, ohne Werkzeug
           break;
         }
       }
       el_schieben();
       break;
     case EL_POSE: EL.pose = true; el_phase(EL_FOTO); break;
-    case EL_KI: el_phase(EL_PLATTE); el_befehl("G28 I%.0f J%.0f\nDETECT_BED_PLATE PRESENCE=1\nG90\nG1 Z50 F900\nPARK_EXTRUDER\nM400", EL.lage.tx, EL.lage.ty); break;
+    case EL_KI: el_phase(EL_PLATTE); el_befehl("G28 I%.0f J%.0f\nDETECT_BED_PLATE PRESENCE=1\nG90\nG1 Z50 F900\nPARK_EXTRUDER\nM400\nSET_IDLE_TIMEOUT TIMEOUT=300", EL.lage.tx, EL.lage.ty); break;
     case EL_PLATTE: el_platte_ok(); break;
     default: break;
   }
@@ -427,7 +440,7 @@ static void el_foto_da(const state_t *st, const el_foto_t *f) {
   else {
     EL.pose = false;
     el_phase(EL_KI);
-    el_befehl("T%d A0\nDEFECT_DETECTION_DETECT_BED\nM400", EL.kopf); // tastet nebenbei die Höhe an, dafür braucht es einen Kopf
+    el_befehl("G28 I%.0f J%.0f\nDEFECT_DETECTION_DETECT_BED\nM400", EL.lage.tx, EL.lage.ty); // jetzt ist die Platte leer: richtig referenzieren (holt den Kopf selbst), dann die KI fragen
   }
 }
 // Aus cam_tick: true = Bild ist verbraucht
@@ -621,17 +634,7 @@ static void el_schritt(const state_t *st) {
       el_anfang();
       break;
     }
-    case EL_HOME: {
-      if (EL.teil != 1 || el_dauer() < 2500) break; // der Zustand wird nur jede Sekunde gemeldet
-      bool leer = true;
-      for (int i = 0; i < PDS_TOOLS; i++) leer &= st->halter[i] == 1; // alle Köpfe hängen in ihren Ablagen
-      if (leer && st->homed_xyz) {
-        el_phase(EL_BAHN);
-        EL.bahn = EL.teil = 0;
-        el_schieben();
-      } else if (el_dauer() > 15000) el_halt(false, "Der Schlitten ist nicht leer oder ein Kopf sitzt nicht richtig in seiner Ablage. Bitte von Hand abräumen.");
-      break;
-    }
+    case EL_HOME: break; // die Antwort des Druckers geht weiter
     case EL_FOTO:
       if (!EL.will_foto && el_dauer() > 4000) el_foto_holen();
       break;

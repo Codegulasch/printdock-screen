@@ -4,7 +4,7 @@
 
 Eigene Bedienoberfläche für das Touch-Display des **Snapmaker U1** – ein **Codegulasch**-Projekt im Design von **Kunststoffzeugs**. Sie ersetzt die Snapmaker-Oberfläche (oder HelixScreen) auf dem Drucker und bekommt später ihre Aufträge, Spulen und Wartungen aus [PrintDock](https://github.com/Codegulasch/printdock).
 
-> **Version 0.17.3** – alles Wichtige der Snapmaker-Oberfläche läuft direkt über den Drucker (Moonraker), auch ohne PrintDock. Mit PrintDock gekoppelt kommen Aufträge, Spulen und Wartung dazu.
+> **Version 0.17.4** – alles Wichtige der Snapmaker-Oberfläche läuft direkt über den Drucker (Moonraker), auch ohne PrintDock. Mit PrintDock gekoppelt kommen Aufträge, Spulen und Wartung dazu.
 
 | Druck | Dateien | PrintDock-Aufträge |
 |---|---|---|

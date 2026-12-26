@@ -6705,7 +6705,7 @@ int ui_endless_test(void) {
   CHECK(EL.ph == EL_KUEHL, "heiße Düse: nichts bewegt sich");
   elt.ext[1].temp = 40;
   elt_tick(1000);
-  CHECK(EL.ph == EL_HOME && strstr(EL.letzter, "SET_KINEMATIC_POSITION\nG28 X Y\nPARK_EXTRUDER") && !strstr(EL.letzter, "T1 A0"), "Schlitten leer, Höhe nicht angetastet");
+  CHECK(EL.ph == EL_HOME && strstr(EL.letzter, "SET_KINEMATIC_POSITION") && !strstr(EL.letzter, "G28") && !strstr(EL.letzter, "A0") && strstr(EL.letzter, "TIMEOUT=3600"), "kein Referenzieren, kein Werkzeug, Leerlauf verlängert");
   elt_ok(true, "");
   elt_tick(3000);
   CHECK(EL.ph == EL_BAHN && EL.kopf == 1 && strstr(EL.letzter, "F6000\nG1 Z45.0"), "hinter die Teile fahren, erst dann das Bett heben");
@@ -6722,18 +6722,18 @@ int ui_endless_test(void) {
       y = v;
       vorne |= v == 0;
     }
-    if (EL.bahn == 0 && strstr(EL.letzter, "G28 X Y")) einmessen = strstr(EL.letzter, "G1 Z45.0") && strstr(EL.letzter, "CURRENT=1.20");
+    if (EL.bahn == 0 && strstr(EL.letzter, "CURRENT=1.20")) einmessen = strstr(EL.letzter, "G1 Z45.0") && !strstr(EL.letzter, "G28");
   }
   CHECK(runter && vorne, "geschoben wird nur nach vorne, bis zur Kante");
-  CHECK(einmessen, "nach der Bahn: anheben, voller Strom, neu einmessen");
+  CHECK(einmessen, "nach der Bahn: anheben, voller Strom, kein G28");
   for (int i = 0; i < 400 && EL.ph == EL_BAHN; i++) elt_ok(true, "");
-  CHECK(EL.ph == EL_POSE && strstr(EL.letzter, "PARK_EXTRUDER"), "danach dieselbe Stellung wie beim Foto der leeren Platte");
+  CHECK(EL.ph == EL_POSE && strstr(EL.letzter, "X5 Y5") && !strstr(EL.letzter, "G28"), "danach dieselbe Stellung wie beim Foto der leeren Platte");
   elt_ok(true, "");
   elt_foto(40, 1);
   CHECK(EL.ph == EL_BAHN && EL.bahn == 0 && EL.nachgeschoben == 1 && !strstr(EL.letzter, " A0"), "liegt noch etwas: ein zweites Mal schieben, ohne Werkzeug");
   for (int i = 0; i < 400 && EL.ph != EL_FOTO; i++) elt_ok(true, "");
   elt_foto(0, .9f);
-  CHECK(EL.ph == EL_KI && strstr(EL.letzter, "DETECT_BED"), "Foto frei: dann fragt PDS die KI");
+  CHECK(EL.ph == EL_KI && strstr(EL.letzter, "G28 I") && strstr(EL.letzter, "DETECT_BED"), "Foto frei: referenzieren am freien Punkt, dann die KI");
   elt_ok(true, "");
   CHECK(EL.ph == EL_PLATTE && strstr(EL.letzter, "DETECT_BED_PLATE") && strstr(EL.letzter, "G28 I"), "dann wird die Druckplatte geprüft");
   elt_ok(true, "");

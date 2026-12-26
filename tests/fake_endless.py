@@ -18,6 +18,7 @@ def zeile(l):
     w = l.split(); c = w[0]; p = {k[0]: float(k[1:]) for k in w[1:] if re.fullmatch(r"[A-Z]-?[\d.]+", k)}
     if c == "G28":
         xy = "X" in w or "Y" in w
+        if xy and S["teil"]: fehlt("G28 X Y bei liegendem Teil (vergisst die Höhe)")
         if not xy:
             if S["teil"]: fehlt("Höhe angetastet, solange ein Teil liegt")
             i, j = p.get("I", 135), p.get("J", 135) # mit Höhenkarte: Bettmitte

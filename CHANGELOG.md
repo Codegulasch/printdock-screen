@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.4
+
+- **Endless Print hielt vor dem Schieben mit „Schlitten nicht leer“ an, obwohl alles in Ordnung war.** Ursache war das Referenzieren von X und Y: Dabei vergisst die Firmware die Höhe des Betts. PDS referenziert jetzt gar nicht mehr, solange Teile auf der Platte liegen, und verlängert die Leerlauf-Zeit des U1, damit die Motoren nicht ausgehen. Erst bei leerer Platte wird richtig referenziert.
+- Hängt ein Kopf nicht in seiner Ablage, sagt PDS das jetzt vor dem Start.
+
 ## 0.17.3
 
 - **Endless Print schiebt mit dem leeren Schlitten, ohne Werkzeug.** Bei Z 0 hängt er 5 mm über der Platte, so tief wie das Gehäuse mit Werkzeug. Beim Schieben steht das Bett auf Z 1,5, der Abstand ist 6,5 mm. Die Düse ist dabei nie in Plattennähe. Ein Werkzeug holt PDS erst für die KI-Prüfung, wenn die Platte leer ist.
