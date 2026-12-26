@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.9
+
+- **Der Schlitten hing beim Anheben des Betts noch über dem Teil.** Gemessen am U1: Die Vorderkante des leeren Schlittens liegt 66 mm vor dem Koordinatenpunkt, nicht 25 mm. Endless Print rechnet jetzt mit 67 mm und lässt davor 20 mm Luft. Hinten müssen die Teile dafür weiter vorne liegen: höchstens bis etwa Y 180.
+
 ## 0.17.8
 
 - **Das Abräumen funktionierte, brach aber ganz vorne ab:** Der letzte Schritt fuhr bis Y 0, die Firmware rechnet einen kleinen Versatz dazu und meldete „Move out of range on Y axis“ (Y −0,06). Jetzt endet die Fahrt bei Y 2.

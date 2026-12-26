@@ -7,8 +7,8 @@
 // - Kein Zustand überlebt einen Neustart: danach passiert nichts von selbst.
 
 // Maße: Die Düse steht 5 mm tiefer als das Gehäuse, der leere Schlitten hängt bei Z 0 ebenfalls 5 mm über der Platte (gemessen). Geschoben wird mit dem leeren Schlitten, der Umriss ist großzügig angenommen.
-#define EL_VORNE 25.f     // gemessen (Stefan, 26.12.2026): die vordere Kante des leeren Schlittens liegt 25 mm vor dem Koordinatenpunkt
-#define EL_LUFT 45.f      // so viel Luft bleibt vor dem Schieben zwischen Schlittenkante und Teil (0.17.7 mit 35 war noch 5–10 mm zu knapp)
+#define EL_VORNE 67.f     // gemessen (Stefan, 26.12.2026): Schlitten bei Y 38,9, seine Vorderkante 27,5 mm vor der Plattenkante (Y 0) = 66 mm vor dem Koordinatenpunkt; passt zu den Läufen mit 45 und 60 mm
+#define EL_LUFT 20.f      // so viel Luft bleibt vor dem Schieben zwischen Schlittenkante und Teil
 #define EL_ENDE_Y 2.f     // weiter vorne verlangt die Firmware wegen des Versatzes („Move out of range“ bei Y −0,06)
 #define EL_UMRISS (EL_VORNE + EL_LUFT) // so weit um den Koordinatenpunkt herum muss beim Absenken alles frei sein
 #define EL_DUESE 1.5f     // Z beim Schieben. Der leere Schlitten hängt bei Z 0 gemessen 5 mm über der Platte, hier also 6,5 mm

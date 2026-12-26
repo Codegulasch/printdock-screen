@@ -32,7 +32,7 @@ def zeile(l):
         if not S["homed"]: raise ValueError("Must home axis first")
         x, y, z = p.get("X", S["x"]), p.get("Y", S["y"]), p.get("Z", S["z"])
         if S["teil"] and z < 14 and ("X" in p and "Y" in p): fehlt("quer durch das Teil")
-        if S["teil"] and "Z" in p and z < 14 and S["y"] < 218: fehlt("setzt auf dem Teil auf")
+        if S["teil"] and "Z" in p and z < 14 and S["y"] < 235: fehlt("setzt auf dem Teil auf")
         if S["teil"] and z < 6 and y < S["y"] and y <= 2: S["teil"] = False; log("ok     Teil vom Bett geschoben")
         S["x"], S["y"], S["z"] = x, y, z
     elif c == "PARK_EXTRUDER": S["kopf"] = None
