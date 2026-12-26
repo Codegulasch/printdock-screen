@@ -5986,7 +5986,9 @@ void ui_sleep_tick(void) {
 
 // Für Bildschirmfotos im Simulator: Übersicht bzw. Editor öffnen und wieder schließen
 static void elt_zeigen(int was);
+static void elt_zu(void);
 void ui_debug_open(int what) {
+  if (what == 2 && el_an()) el_beenden(), elt_zu();
   state_t st;
   state_lock();
   memcpy(&st, &g_state, sizeof st);
