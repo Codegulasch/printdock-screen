@@ -6720,7 +6720,7 @@ int ui_endless_test(void) {
       float v = (float)atof(p + 8);
       runter &= v < y;
       y = v;
-      vorne |= v == 0;
+      vorne |= v == EL_ENDE_Y;
     }
     if (EL.bahn == 0 && strstr(EL.letzter, "CURRENT=1.20")) einmessen = strstr(EL.letzter, "G1 Z45.0") && !strstr(EL.letzter, "G28");
   }
