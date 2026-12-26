@@ -145,6 +145,7 @@ void data_want_files(void);
 void data_want_history(void);
 void data_want_info(void);
 void data_want_pd(void);
+int data_kinpos(void); // Kennt der Drucker SET_KINEMATIC_POSITION? 0 unbekannt, 1 ja, 2 nein
 
 // PrintDock-Aktionen (danach wird automatisch neu geladen)
 void data_pd_start(const char *item_id, bool plate_confirmed);

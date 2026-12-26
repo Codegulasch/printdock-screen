@@ -496,6 +496,10 @@ static void el_los(void) {
     el_halt(false, "Der U1 meldet ein Problem. Danach geht es mit „Platte ist frei“ weiter.");
     return;
   }
+  if (data_kinpos() == 2) {
+    el_abbruch("Der Drucker kennt den Befehl SET_KINEMATIC_POSITION nicht. PrintDock Screen neu installieren (legt die nötige Einstellung an) und den Drucker neu starten.");
+    return;
+  }
   memset(&EL.lage, 0, sizeof EL.lage);
   EL.lage_da = EL.sieht = EL.pose = EL.stopp = EL.versteckt = false;
   EL.runde = 0;

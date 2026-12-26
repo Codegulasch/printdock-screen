@@ -63,6 +63,8 @@ void data_want_files(void) { kick(&want_files); }
 void data_want_history(void) { kick(&want_hist); }
 void data_want_info(void) { kick(&want_info); }
 void data_want_pd(void) { kick(&want_pd); }
+static volatile int kinpos;
+int data_kinpos(void) { return kinpos; }
 void data_want_jobinfo(const char *path) {
   pthread_mutex_lock(&d_lock);
   snprintf(ji_path, sizeof ji_path, "%s", path);
@@ -440,6 +442,13 @@ static void load_history(void) {
   data_free_history(pub_history);
   pub_history = h;
   pthread_mutex_unlock(&d_lock);
+}
+
+static void load_kinpos(void) {
+  cJSON *o = mr_get("/printer/gcode/help");
+  cJSON *r = obj(o, "result");
+  if (r && r->child) kinpos = obj(r, "SET_KINEMATIC_POSITION") ? 1 : 2;
+  cJSON_Delete(o);
 }
 
 static void load_info(void) {
@@ -1021,6 +1030,11 @@ static void *data_main(void *arg) {
     if (p || now - last_pd >= 20) {
       last_pd = now;
       pd_sync();
+    }
+    static time_t last_kp;
+    if (kinpos != 1 && now - last_kp >= 30) {
+      last_kp = now;
+      load_kinpos();
     }
     if (f) load_files();
     if (h) load_history();

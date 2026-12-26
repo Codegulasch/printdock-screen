@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.6
+
+- **Endless Print ging auf Firmware 2.0.0/2.1.x nicht:** Dort ist der Befehl `SET_KINEMATIC_POSITION` nicht freigeschaltet (erst 2.2.0). Der Drucker hat ihn stillschweigend ignoriert, deshalb kam „Must home X axis first“. Der Installer legt jetzt `extended/klipper/printdock-screen.cfg` mit `[force_move] enable_force_move: true` an (Besitzer `lava`, Rechte 644: Klipper liest die Datei als `lava`, mit Besitzer `root` startete Klipper nicht). Gilt nach dem Neustart des Druckers.
+- PDS fragt den Drucker, ob er den Befehl kennt, und hält Endless Print vor dem Start mit einer klaren Meldung an, wenn nicht.
+
 ## 0.17.5
 
 - **Endless Print brach beim Schieben mit „Must home X axis first“ ab.** Die Firmware hatte die Achsen zwischen zwei Befehlen wieder als nicht referenziert angesehen. Jeder Fahrbefehl beginnt jetzt mit `SET_KINEMATIC_POSITION`.

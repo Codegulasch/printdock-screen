@@ -72,6 +72,16 @@ if [ ! -f /oem/.debug ]; then
 fi
 rm -rf "$TMP"
 
+# Endless Print braucht SET_KINEMATIC_POSITION. Die Firmware 2.0.0/2.1.x hat den Befehl nicht freigeschaltet (2.2.0 schon).
+# Klipper liest die Datei als Benutzer lava, darum gehört sie lava und ist für alle lesbar.
+KCFG=/oem/printer_data/config/extended/klipper
+if [ -d "$KCFG" ] && ! grep -rqs "enable_force_move *: *true" /oem/printer_data/config --include=*.cfg --exclude=printdock-screen.cfg; then
+  printf '# PrintDock Screen: schaltet SET_KINEMATIC_POSITION frei (für Endless Print)\n[force_move]\nenable_force_move: true\n' > "$KCFG/printdock-screen.cfg"
+  chown lava:lava "$KCFG/printdock-screen.cfg" 2>/dev/null || true
+  chmod 644 "$KCFG/printdock-screen.cfg"
+  say "Einstellung für Endless Print angelegt (gilt nach dem Neustart)"
+fi
+
 say "Fertig: PrintDock Screen $("$DIR/printdock-screen" --version 2>/dev/null)"
 echo "Jetzt den Drucker neu starten, dann erscheint PrintDock Screen:   reboot"
 echo "Snapmaker-Oberfläche:  Einstellungen → Snapmaker-Oberfläche (Neustart, einmalig)"
