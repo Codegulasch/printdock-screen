@@ -19,4 +19,5 @@ int ui_endless_test(void);
 int ui_endless_live(void);
 int ui_pause_test(const char *file);
 int ui_busy_test(void);
+int ui_einmess_step(bool abbrechen); // Ablauf-Test „Alles einmessen“; 4 = fertig
 int ui_flow_step(bool abort_second); // nur für den Ablauf-Test; 4 = zu Ende

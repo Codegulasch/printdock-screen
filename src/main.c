@@ -282,6 +282,15 @@ static int run_flow(const char *url) {
     puts(r ? "FEHLER" : "FERTIG");
     return r != 0;
   }
+  if (getenv("PDS_EINMESSEN")) { // „Alles einmessen“ gegen tests/fake_einmessen.py
+    int r = 0, abbr = atoi(getenv("PDS_EINMESSEN")) == 2;
+    data_start(); // holt die Höhenkarte
+    ui_show(PAGE_MAINT);
+    for (int i = 0; i < 2400 && r != 4; i++) pump(50), ui_update(false), ui_sleep_tick(), r = ui_einmess_step(abbr); // bis 2 min
+    mr_stop();
+    puts(r == 4 ? "FERTIG" : "HÄNGT");
+    return r != 4;
+  }
   if (getenv("PDS_BUSY")) { // Anzeige „läuft gerade“
     int ok = ui_busy_test();
     mr_stop();
@@ -393,6 +402,7 @@ static int run_sim(const char *dir) {
     { PAGE_JOBS, 200, "f1-endless-auftraege", 1 }, { PAGE_JOBS, 201, "f2-endless-datei", 1 }, { PAGE_START, 202, "f3-endless-kuehlt", 1 }, { PAGE_START, 203, "f4-endless-abraeumen", 1 }, { PAGE_START, 204, "f5-endless-prueft", 1 },
     { PAGE_START, 205, "f6-endless-frei", 1 }, { PAGE_START, 206, "f7-endless-nicht-frei", 1 }, { PAGE_START, 207, "f8-endless-fertig", 1 }, { PAGE_START, 208, "f9-endless-laeuft", 1 }, { PAGE_START, 209, "g1-endless-kopf-richtig", 1 },
     { PAGE_MAINT, 56, "98-laeuft-heizt", 1 }, { PAGE_MAINT, 57, "99-laeuft-messen", 1 },
+    { PAGE_MAINT, 220, "m1-einmessen-start", 1 }, { PAGE_MAINT, 221, "m2-versatz-reinigen", 1 }, { PAGE_MAINT, 222, "m3-versatz-platte-ab", 1 }, { PAGE_MAINT, 223, "m4-versatz-misst", 1 }, { PAGE_MAINT, 224, "m5-versatz-platte-auf", 1 }, { PAGE_MAINT, 225, "m6-resonanz-x", 1 }, { PAGE_MAINT, 226, "m7-resonanz-y", 1 }, { PAGE_MAINT, 227, "m8-versatz-ergebnis", 1 }, { PAGE_MAINT, 228, "m9-resonanz-ergebnis", 1 }, { PAGE_MAINT, 229, "n1-versatz-fehler", 1 }, { PAGE_MAINT, 230, "n2-einmessen-fertig", 1 },
   };
   for (unsigned i = 0; i < sizeof shots / sizeof *shots; i++) {
     sim_state(shots[i].variant);

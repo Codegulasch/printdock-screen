@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define PDS_VERSION "0.17.9"
+#define PDS_VERSION "0.18.0"
 #define PDS_TOOLS 4
 
 typedef enum { KLIPPY_UNKNOWN, KLIPPY_READY, KLIPPY_STARTUP, KLIPPY_SHUTDOWN, KLIPPY_ERROR, KLIPPY_OFFLINE } klippy_t;
@@ -83,6 +83,10 @@ typedef struct {
   heater_t bed;
   int active_tool;         // -1 unbekannt
   bool homed_xyz;
+  float off[PDS_TOOLS][3];  // Düsenversatz: gemessene Lage je Kopf (extruder_offset_calibration), nur während der Kalibrierung
+  bool off_ok[PDS_TOOLS];
+  int res_phase;            // Resonanzmessung laut Konsole: 0 Start, 1 X, 2 Y, 3 auswerten
+  float res_hz, res_x, res_y; // gerade geprüfte Frequenz, gewählte Werte
   float pos[3];            // Position in mm (gcode_move.gcode_position); Z = Abstand Düse zu Bett
   bool has_pos;
   int8_t halter[PDS_TOOLS]; // 0 unbekannt, 1 abgelegt, 2 im Schlitten, 3 sitzt nicht richtig

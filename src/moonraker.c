@@ -351,7 +351,7 @@ static void dump_objects(cJSON *status) {
 static const char *QUERY =
   "/printer/objects/query?webhooks&exclude_object&print_stats&virtual_sdcard&display_status&toolhead&fan"
   "&extruder&extruder1&extruder2&extruder3&heater_bed&print_task_config&filament_detect&led%20cavity_led"
-  "&phase_stepping_calibrate&gcode_move&bed_mesh=progress&machine_state_manager&filament_feed%20left&filament_feed%20right&exception_manager"
+  "&extruder_offset_calibration&phase_stepping_calibrate&gcode_move&bed_mesh=progress&machine_state_manager&filament_feed%20left&filament_feed%20right&exception_manager"
   "&gcode_macro%20SET_PRINT_STATS_INFO&auto_screws_tilt_adjust&defect_detection&filament_motion_sensor%20e0_filament&filament_motion_sensor%20e1_filament&filament_motion_sensor%20e2_filament&filament_motion_sensor%20e3_filament";
 
 static void poll_once(void) {
@@ -440,6 +440,15 @@ static void poll_once(void) {
   g_state.bed.present = b && cJSON_GetArraySize(b) > 0;
   g_state.bed.temp = (float)num(b, "temperature", 0);
   g_state.bed.target = (float)num(b, "target", 0);
+  {
+    cJSON *eo = obj(st, "extruder_offset_calibration");
+    static const char *const keys[PDS_TOOLS] = { "extruder_last_xyz_result", "extruder1_last_xyz_result", "extruder2_last_xyz_result", "extruder3_last_xyz_result" };
+    for (int i = 0; i < PDS_TOOLS; i++) {
+      cJSON *a = obj(eo, keys[i]);
+      g_state.off_ok[i] = cJSON_IsArray(a) && cJSON_GetArraySize(a) >= 3;
+      for (int k = 0; k < 3 && g_state.off_ok[i]; k++) g_state.off[i][k] = (float)cJSON_GetArrayItem(a, k)->valuedouble;
+    }
+  }
   const char *ae = str(th, "extruder");
   g_state.active_tool = !ae ? -1 : !strcmp(ae, "extruder") ? 0 : (ae[8] >= '1' && ae[8] <= '3' ? ae[8] - '0' : -1);
   const char *ha = str(th, "homed_axes");
@@ -607,6 +616,49 @@ static void poll_once(void) {
   http_free(&r);
 }
 
+// Konsole des Druckers: nur während der Resonanzmessung, sie meldet jede Frequenz dort
+static volatile bool g_konsole;
+static volatile bool g_konsole_neu;
+void mr_konsole(bool an) {
+  if (an) {
+    state_lock();
+    g_state.res_phase = 0;
+    g_state.res_hz = g_state.res_x = g_state.res_y = 0;
+    state_unlock();
+    g_konsole_neu = true;
+  }
+  g_konsole = an;
+}
+static void konsole_tick(void) {
+  static double bis; // Zeit der neuesten schon gesehenen Meldung
+  char url[320];
+  snprintf(url, sizeof url, "%s/server/gcode_store?count=80", g_base);
+  http_res_t r = http_request("GET", url, NULL, NULL, 3000);
+  cJSON *o = r.status == 200 ? cJSON_Parse(r.body) : NULL, *e;
+  bool erst = g_konsole_neu;
+  if (o) g_konsole_neu = false;
+  if (erst) bis = 0;
+  cJSON_ArrayForEach(e, obj(obj(o, "result"), "gcode_store")) {
+    double t = num(e, "time", 0);
+    const char *m = str(e, "message"), *p;
+    if (!m || t <= bis) continue;
+    bis = t;
+    if (erst) continue; // alte Meldungen der letzten Messung
+    float v;
+    state_lock();
+    if (strstr(m, "Testing axis x")) g_state.res_phase = 1, g_state.res_hz = 0;
+    else if (strstr(m, "Testing axis y")) g_state.res_phase = 2, g_state.res_hz = 0;
+    else if ((p = strstr(m, "Testing frequency ")) && sscanf(p + 18, "%f", &v) == 1) g_state.res_hz = v;
+    else if (strstr(m, "Calculating the best")) g_state.res_phase = 3;
+    if (strstr(m, "Selected") && (p = strstr(m, "shaper_freq_x = ")) && sscanf(p + 16, "%f", &v) == 1) g_state.res_x = v;
+    if (strstr(m, "Selected") && (p = strstr(m, "shaper_freq_y = ")) && sscanf(p + 16, "%f", &v) == 1) g_state.res_y = v;
+    g_state.revision++;
+    state_unlock();
+  }
+  cJSON_Delete(o);
+  http_free(&r);
+}
+
 // WLAN alle 5 s lesen und Änderungen ins Protokoll schreiben (Fehlersuche: WLAN-Abbrüche)
 static void wifi_tick(void) {
   static wifi_t prev;
@@ -682,6 +734,7 @@ static void *thread_main(void *arg) {
     if (ms >= 1000) {
       last = now;
       poll_once();
+      if (g_konsole) konsole_tick();
     }
     if (first || now.tv_sec - last_wifi.tv_sec >= 5) {
       last_wifi = now;

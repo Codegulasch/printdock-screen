@@ -258,11 +258,12 @@ static void an_eintragen_cb(lv_event_t *e) {
   config_save();
   an_weiter_cb(e);
 }
+static void em_oeffnen(bool nur_versatz_bett);
 static void an_kalib_cb(lv_event_t *e) {
   (void)e;
   ov_close(NULL);
   ui_show(PAGE_MAINT);
-  cal_ask(1);
+  em_oeffnen(true);
 }
 static bool an_darf(void) {
   if (printer_ready() && !M.running) return true;

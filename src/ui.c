@@ -3063,11 +3063,34 @@ enum { TAG_MESH = 201, TAG_MESH_PLATE = 202, TAG_SHAPER = 203, TAG_PA = 205, TAG
 static void el_antwort(const state_t *st);
 static void kopf_fertig(const state_t *st); // Seite Steuern: Kopf geholt oder abgelegt
 static struct {
-  lv_obj_t *state_lbl, *quit_btn, *cal_btn[6], *cal_karte[6], *vib_btn, *pd_box;
+  lv_obj_t *state_lbl, *quit_btn, *cal_btn[6], *cal_karte[6], *vib_btn, *pd_box, *alles_btn;
   int running; // laufender Ablauf (TAG_…), 0 = keiner
   const char *wait; // worauf der Ablauf beim Menschen wartet (Druckplatte), NULL = nichts
   uint32_t seen_seq;
 } M;
+
+enum { E_AUS, E_START, E_SCHRAUBEN, E_REINIGEN, E_AB, E_VERSATZ, E_AUF, E_BETT, E_RES, E_ERG_VERSATZ, E_ERG_RES, E_FEHLER, E_FERTIG };
+static struct { // Einmessen (ui_einmessen.inc)
+  lv_obj_t *root, *bild, *step, *gross, *klein, *bar, *kopfzeile, *stufe[4];
+  bild_t *b;
+  int bild_was, phase, k, kopf, pruef, dauer;
+  uint32_t seit, pruef_seit, mesh_seit;
+  bool kette, abbruch, noch, aus_uebersicht, wahl[4], geladen[PDS_TOOLS];
+  int stand[4];
+  char erg[4][48], f_titel[64], f_text[240];
+  float res_x, res_y;
+} EM = { .dauer = -1 };
+static void em_tick(const state_t *st);
+static void em_antwort(const state_t *st);
+static void em_versatz_start(void);
+static void em_res_start(void);
+static void em_oeffnen(bool nur_versatz_bett);
+static void em_zeigen(int phase);
+static void em_abschluss(void);
+static void em_schrauben_ende(bool gerade);
+static void em_bett_ende(bool ok);
+static void em_debug(int w);
+static void em_ende(void);
 
 static const char *machine_text(const char *ms, const char *ac) {
   if (M.wait) return M.wait;
@@ -3095,6 +3118,7 @@ static void mesh_abort(void) {
   M.wait = NULL;
   M.running = 0;
   toast("Bettvermessung abgebrochen");
+  em_bett_ende(false);
 }
 static void mesh_run(void) {
   mr_gcode_tag(TAG_MESH, "AUTO_BED_MESH_CALIBRATE");
@@ -3145,36 +3169,6 @@ static void do_pa(void) {
   mr_gcode_tag(TAG_PA, "%s", g);
   M.running = TAG_PA;
   toast("Pressure Advance wird gemessen …");
-}
-static void do_xy1(void) {
-  // Schritt 1 (mit Druckplatte): vorheizen, Referenzfahrt, geladene Düsen reinigen und abkühlen lassen
-  char g[1400] = "EXTRUDER_OFFSET_ACTION_PRESTART\n";
-  state_lock();
-  for (int i = 0; i < PDS_TOOLS; i++) {
-    if (!g_state.slot[i].loaded) continue;
-    size_t l = strlen(g);
-    snprintf(g + l, sizeof g - l,
-             "EXTRUDER_OFFSET_ACTION_HEAT TOOL_ID=T%d\nEXTRUDER_OFFSET_ACTION_AUTO_CLEAN TOOL_ID=T%d SAFE_MOVE_Y_POS=250\nEXTRUDER_OFFSET_ACTION_WAIT_COOL TOOL_ID=T%d TEMP=140\n",
-             i, i, i);
-  }
-  state_unlock();
-  mr_gcode_tag(TAG_XY1, "%s", g);
-  M.running = TAG_XY1;
-  toast("Düsen werden vorbereitet …");
-}
-static void xy_plate(void) {
-  M.wait = NULL;
-  mr_gcode_tag(TAG_XY_PLATE, "EXTRUDER_OFFSET_ACTION_DETECT_PLATE PRESENCE=0");
-  M.running = TAG_XY2;
-  toast("Druckplatte wird geprüft …");
-}
-static void do_xy2(void) {
-  mr_gcode_tag(TAG_XY2,
-               "EXTRUDER_OFFSET_ACTION_PROBE_CALIBRATE TOOL_ID=T0\nEXTRUDER_OFFSET_ACTION_PROBE_CALIBRATE TOOL_ID=T1\n"
-               "EXTRUDER_OFFSET_ACTION_PROBE_CALIBRATE TOOL_ID=T2\nEXTRUDER_OFFSET_ACTION_PROBE_CALIBRATE TOOL_ID=T3\n"
-               "EXTRUDER_OFFSET_ACTION_EXIT");
-  M.running = TAG_XY2;
-  toast("Düsenversatz wird gemessen …");
 }
 static void xy_abort(void) {
   mr_gcode("EXTRUDER_OFFSET_ACTION_EXIT");
@@ -3229,6 +3223,7 @@ static void sc_abort_do(void) {
   if (M.wait) { // steht zwischen zwei Schritten
     sc_end();
     toast("Einstellen abgebrochen");
+    em_schrauben_ende(false);
     return;
   }
   mr_post_now(SC_ABORT);
@@ -3366,6 +3361,7 @@ static void sc_done(const state_t *st) {
   snprintf(t, sizeof t, "Fehlgeschlagen: %s", st->done_msg[0] ? st->done_msg : "unbekannter Fehler");
   sc_end();
   notice("Bettschrauben", t);
+  em_schrauben_ende(false);
 }
 static void sc_tick(const state_t *st) {
   if (!sc_running()) return;
@@ -3380,10 +3376,12 @@ static void sc_tick(const state_t *st) {
     if (SC.abort || !strcmp(st->screws.step, "adjust_aborted")) {
       sc_end();
       toast("Einstellen abgebrochen");
+      em_schrauben_ende(false);
     } else if (tag == TAG_SC1) sc_measure();
     else if (!strcmp(st->screws.step, "adjust_complete")) {
       sc_end();
-      confirm_ex("Bett ist gerade", tag == TAG_SC2 ? "Alle vier Ecken passen schon, du musst nichts drehen. Bett gleich vermessen?" : "Alle vier Ecken passen. Jetzt am besten das Bett neu vermessen, die alte Höhenkarte stimmt nicht mehr.", "Bett vermessen", B_GO, do_mesh,
+      if (EM.kette) em_schrauben_ende(true);
+      else confirm_ex("Bett ist gerade", tag == TAG_SC2 ? "Alle vier Ecken passen schon, du musst nichts drehen. Bett gleich vermessen?" : "Alle vier Ecken passen. Jetzt am besten das Bett neu vermessen, die alte Höhenkarte stimmt nicht mehr.", "Bett vermessen", B_GO, do_mesh,
                  "Fertig", NULL);
     } else if (tag == TAG_SC2) {
       M.running = TAG_SC3;
@@ -3391,11 +3389,13 @@ static void sc_tick(const state_t *st) {
     } else {
       sc_end();
       notice("Bettschrauben", "Der U1 hat das Einstellen beendet, ohne ein Ergebnis zu melden. Bitte nochmal starten.");
+      em_schrauben_ende(false);
     }
   }
   sc_show(st);
 }
 
+static void em_alles_cb(lv_event_t *e);
 static void cal_cb(lv_event_t *e) { cal_ask((int)(intptr_t)lv_event_get_user_data(e)); }
 static void cal_ask(int k) {
   if (!printer_ready()) {
@@ -3406,8 +3406,9 @@ static void cal_ask(int k) {
     screws_open();
     return;
   }
-  if (M.running) {
-    toast("Es läuft schon eine Kalibrierung");
+  if (M.running || EM.kette) {
+    if (EM.phase != E_AUS && EM.phase != E_SCHRAUBEN && EM.phase != E_BETT) em_zeigen(EM.phase); // ausgeblendet: wieder zeigen
+    else toast("Es läuft schon eine Kalibrierung");
     return;
   }
   if (k == 4)
@@ -3417,11 +3418,11 @@ static void cal_ask(int k) {
   else if (k == 0)
     confirm("Bett vermessen?", "Druckplatte auflegen, sie muss sauber und leer sein. Das Bett heizt auf 55 °C, wartet zwei Minuten und wird dann abgetastet. Dauer etwa 10 Minuten.", "Starten", B_GO, do_mesh);
   else if (k == 1)
-    confirm("Düsenversatz kalibrieren?", "Zuerst werden alle geladenen Düsen geheizt und gereinigt (Druckplatte bleibt drauf). Danach bittet der Drucker, die Platte abzunehmen, und vermisst die vier Düsen. Dauer etwa 15–20 Minuten.", "Starten", B_GO, do_xy1);
+    confirm("Düsenversatz kalibrieren?", "Zuerst werden alle geladenen Düsen geheizt und gereinigt (Druckplatte bleibt drauf). Danach bittet der Drucker, die Platte abzunehmen, und vermisst die vier Düsen. Dauer etwa 15–20 Minuten.", "Starten", B_GO, em_versatz_start);
   else if (k == 3)
     confirm("Pressure Advance messen?", "Für jede Düse mit geladenem Filament misst der U1 den Druckausgleich (Pressure Advance) und speichert ihn zum Material. Die Düsen heizen dafür auf. Etwa 3–5 Minuten pro Düse.", "Starten", B_GO, do_pa);
   else
-    confirm("Resonanz messen?", "Der Druckkopf schwingt in X und Y, das ist laut. Die Werte werden danach gespeichert. Dauer etwa 5 Minuten.", "Starten", B_GO, do_shaper);
+    confirm("Resonanz messen?", "Der Druckkopf schwingt in X und Y, das ist laut. Die Werte werden danach gespeichert. Dauer etwa 5 Minuten.", "Starten", B_GO, em_res_start);
 }
 
 // Ergebnis eines markierten Befehls auswerten (läuft in ui_update)
@@ -3437,30 +3438,12 @@ static void cal_check(const state_t *st) {
   switch (st->done_tag) {
     case TAG_KOPF: kopf_fertig(st); return;
     case TAG_XY1:
-      if (st->done_ok)
-        confirm_ex("Druckplatte abnehmen", "Die Düsen sind vorbereitet. Jetzt die Druckplatte abnehmen – der U1 tastet die Düsen am Bett ab. Dann „Weiter“.", "Weiter", B_GO, xy_plate, "Abbrechen", xy_abort), M.wait = "wartet: Druckplatte abnehmen";
-      else {
-        mr_gcode("EXTRUDER_OFFSET_ACTION_EXIT");
-        M.running = 0;
-        snprintf(t, sizeof t, "Vorbereitung fehlgeschlagen: %s", st->done_msg[0] ? st->done_msg : "unbekannter Fehler");
-        notice("Düsenversatz", t);
-      }
-      return;
+    case TAG_XY2:
+    case TAG_XY_PLATE:
+    case TAG_SHAPER: em_antwort(st); return;
     case TAG_SC1:
     case TAG_SC2:
     case TAG_SC3: sc_done(st); return;
-    case TAG_XY_PLATE:
-      if (st->done_ok) do_xy2();
-      else if (strstr(st->done_msg, "plate")) {
-        M.wait = "wartet: Druckplatte abnehmen";
-        confirm_ex("Druckplatte liegt noch", "Der U1 erkennt noch eine Druckplatte. Platte abnehmen, dann „Nochmal prüfen“. Die Düsen bleiben vorbereitet.", "Nochmal prüfen", B_GO, xy_plate, "Abbrechen", xy_abort);
-      } else {
-        mr_gcode("EXTRUDER_OFFSET_ACTION_EXIT");
-        M.running = 0;
-        snprintf(t, sizeof t, "Prüfen der Druckplatte fehlgeschlagen: %s", st->done_msg[0] ? st->done_msg : "unbekannter Fehler");
-        notice("Düsenversatz", t);
-      }
-      return;
     case TAG_MESH_PLATE:
       if (st->done_ok) mesh_run();
       else if (strstr(st->done_msg, "plate")) {
@@ -3470,15 +3453,7 @@ static void cal_check(const state_t *st) {
         M.running = 0;
         snprintf(t, sizeof t, "Fehlgeschlagen: %s", st->done_msg[0] ? st->done_msg : "unbekannter Fehler");
         notice("Bett vermessen", t);
-      }
-      return;
-    case TAG_XY2:
-      M.running = 0;
-      if (st->done_ok) notice("Druckplatte wieder auflegen", "Der Düsenversatz ist gemessen und gespeichert. Jetzt die Druckplatte wieder auflegen, vorher nicht drucken und nicht leveln.");
-      else {
-        mr_gcode("EXTRUDER_OFFSET_ACTION_EXIT");
-        snprintf(t, sizeof t, "Messung fehlgeschlagen: %s", st->done_msg[0] ? st->done_msg : "unbekannter Fehler");
-        notice("Düsenversatz", t);
+        em_bett_ende(false);
       }
       return;
     case 301: // Druckstart (Druck vorbereiten)
@@ -3499,15 +3474,23 @@ static void cal_check(const state_t *st) {
       return;
     case TAG_VIB:
     case TAG_MESH:
-    case TAG_SHAPER:
       M.running = 0;
+      if (st->done_tag == TAG_MESH && EM.phase == E_BETT) {
+        if (st->done_ok) em_bett_ende(true);
+        else {
+          snprintf(t, sizeof t, "Fehlgeschlagen: %s", st->done_msg[0] ? st->done_msg : "unbekannter Fehler");
+          notice("Bett vermessen", t);
+          em_bett_ende(false);
+        }
+        return;
+      }
       if (st->done_ok && st->done_tag == TAG_MESH && !dlg) {
         toast("Bett vermessen, die Werte sind gespeichert");
         mesh_open(NULL);
-      } else if (st->done_ok) notice(st->done_tag == TAG_MESH ? "Bett vermessen" : st->done_tag == TAG_VIB ? "Motorvibration" : "Resonanz gemessen", "Fertig, die Werte sind gespeichert.");
+      } else if (st->done_ok) notice(st->done_tag == TAG_MESH ? "Bett vermessen" : "Motorvibration", "Fertig, die Werte sind gespeichert.");
       else {
         snprintf(t, sizeof t, "Fehlgeschlagen: %s", st->done_msg[0] ? st->done_msg : "unbekannter Fehler");
-        notice(st->done_tag == TAG_MESH ? "Bett vermessen" : st->done_tag == TAG_VIB ? "Motorvibration" : "Resonanz messen", t);
+        notice(st->done_tag == TAG_MESH ? "Bett vermessen" : "Motorvibration", t);
       }
       return;
     default: return;
@@ -3682,6 +3665,12 @@ static void mesh_open(lv_event_t *e) {
 }
 
 #include "ui_wartung.inc"
+#include "ui_einmessen.inc"
+
+static void em_alles_cb(lv_event_t *e) {
+  (void)e;
+  em_oeffnen(false);
+}
 
 static void page_maint(lv_obj_t *p) {
   lv_obj_t *c = scroll_col(p, 6);
@@ -3701,6 +3690,8 @@ static void page_maint(lv_obj_t *p) {
   lv_obj_set_flex_grow(button(wr, "Anleitungen", B_NORMAL, anleitungen_open, NULL), 1);
   lv_obj_set_flex_grow(button(wr, "Was ist los?", B_NORMAL, hilfe_liste, NULL), 1);
   overline(c, "Kalibrieren");
+  M.alles_btn = button(c, "Alles einmessen", B_GO, em_alles_cb, NULL);
+  lv_obj_set_width(M.alles_btn, lv_pct(100));
   static const char *titles[6] = { "Bett vermessen", "Düsenversatz (XY)", "Resonanz (Input Shaping)", "Pressure Advance (Fluss)", "Bettschrauben einstellen", "Motorvibration ausgleichen" };
   static const char *texts[6] = { "Höhenkarte der Druckplatte · ca. 10 min", "Vier Düsen zueinander ausrichten · ca. 20 min", "Schwingungen messen und ausgleichen · ca. 5 min",
                                   "Druckausgleich je geladener Düse · ca. 4 min/Düse", "Geführt, Ecke für Ecke · vor dem Vermessen", "Glattere Wände, ab Firmware 2.2.0" };
@@ -3744,7 +3735,10 @@ static void update_maint(const state_t *st) {
   show(M.cal_karte[5], st->vib >= 0);
   show(M.vib_btn, st->vib >= 1);
   btn_text(M.vib_btn, st->vib == 2 ? "Ist an" : "Ist aus");
-  for (int i = 0; i < 6; i++) enable(M.cal_btn[i], ok || (i == 4 && sc_running()));
+  for (int i = 0; i < 6; i++) enable(M.cal_btn[i], ok || (i == 4 && sc_running()) || ((i == 1 || i == 2) && (EM.phase == E_REINIGEN || EM.phase == E_VERSATZ || EM.phase == E_RES)));
+  btn_text(M.cal_btn[1], EM.phase == E_REINIGEN || EM.phase == E_VERSATZ ? "Ansehen" : "Starten");
+  btn_text(M.cal_btn[2], EM.phase == E_RES ? "Ansehen" : "Starten");
+  enable(M.alles_btn, ok || EM.kette);
   btn_text(M.cal_btn[4], sc_running() ? "Ansehen" : "Starten");
   show(M.quit_btn, !M.running && (!strcmp(st->main_state, "XYZ_OFFSET_CALIBRATE") || !strcmp(st->main_state, "SCREWS_TILT_ADJUST")));
 }
@@ -5589,7 +5583,7 @@ static void activity_update(const state_t *st) {
   }
   if (!AC.since) AC.since = lv_tick_get();
   // Eigene Anzeigen und Rückfragen haben Vorrang
-  if (dlg || M.wait || FW.on || (OV.root && OV.kind == 10) || AC.hidden) {
+  if (dlg || M.wait || M.running == TAG_XY1 || M.running == TAG_XY2 || M.running == TAG_XY_PLATE || M.running == TAG_SHAPER || FW.on || (OV.root && OV.kind == 10) || AC.hidden) {
     activity_close();
     return;
   }
@@ -5734,6 +5728,7 @@ void ui_update(bool force) {
   pause_check(&st);
   cal_check(&st);
   sc_tick(&st);
+  em_tick(&st);
   if (OV.root && OV.kind == 1) tu_show(&st);
   ob_show(&st);
   if (OV.root && OV.kind == 11) {
@@ -5989,6 +5984,7 @@ static void elt_zeigen(int was);
 static void elt_zu(void);
 void ui_debug_open(int what) {
   if (what == 2 && el_an()) el_beenden(), elt_zu();
+  if (what == 2) em_ende(), EM.dauer = -1;
   state_t st;
   state_lock();
   memcpy(&st, &g_state, sizeof st);
@@ -6087,6 +6083,8 @@ void ui_debug_open(int what) {
     spool_cb(NULL);
   } else if (what == 190) { // Steuern: Mehr
     mehr_open(NULL);
+  } else if (what >= 220 && what <= 231) { // Einmessen
+    em_debug(what - 220);
   } else if (what >= 200 && what <= 209) { // Endless Print
     elt_zeigen(what - 200);
   } else if (what >= 10 && what <= 12) {
@@ -6377,6 +6375,7 @@ void ui_debug_open(int what) {
     notice("Hinweis", "Ein anderer Dialog ist gerade offen.");
     rest_enter(3);
     M.running = what == 17 ? TAG_XY1 : TAG_MESH;
+    if (what == 17) EM.phase = E_REINIGEN, EM.kopf = PDS_TOOLS - 1, EM.kette = false; // letzter Kopf ist sauber
     state_lock();
     g_state.done_tag = what == 17 ? TAG_XY1 : TAG_MESH_PLATE;
     g_state.done_ok = what == 17;
@@ -7008,6 +7007,38 @@ int ui_flow_step(bool abort_second) {
   if (ov && !lv_obj_has_state(SC.next, LV_STATE_DISABLED) && !strcmp(lv_label_get_text(SC.big), "passt")) sc_next_cb(NULL);
   if (abort_second && ov && strstr(lv_label_get_text(SC.head), "hinten rechts") && !SC.abort) sc_abort_do();
   return 2;
+}
+
+// „Alles einmessen“ gegen tests/fake_einmessen.py: tippt, was ein Mensch tippen würde; 4 = Übersicht erreicht
+int ui_einmess_step(bool abbrechen) {
+  static int last = -1, lastk = -1;
+  static uint32_t t0;
+  if (dlg) {
+    printf("DIALOG %s\n", lv_label_get_text(lv_obj_get_child(lv_obj_get_child(dlg, 0), 0)));
+    dlg_ok(NULL);
+    return 1;
+  }
+  if (EM.phase == E_AUS && last < 0) {
+    em_oeffnen(false);
+    return 1;
+  }
+  if (EM.phase != last || EM.kopf != lastk) {
+    printf("PHASE %d Kopf %d%s%s\n", EM.phase, EM.kopf + 1, EM.phase == E_FEHLER ? " " : "", EM.phase == E_FEHLER ? EM.f_titel : "");
+    last = EM.phase, lastk = EM.kopf, t0 = lv_tick_get();
+    return 1;
+  }
+  if (EM.phase == E_AUS) return 4;
+  if (lv_tick_elaps(t0) < 600) return 1;
+  if (EM.phase == E_START) em_los_cb(NULL);
+  else if (EM.phase == E_AB && M.wait) em_ist_ab_cb(NULL);
+  else if (EM.phase == E_AUF) em_liegt_cb(NULL);
+  else if (EM.phase == E_FEHLER) em_nochmal_cb(NULL);
+  else if (abbrechen && EM.phase == E_VERSATZ && EM.kopf == 1 && !EM.abbruch) em_abbrechen_do();
+  else if (EM.phase == E_FERTIG) {
+    for (int i = 0; i < 4; i++) printf("ERGEBNIS %d %d %s\n", i, EM.stand[i], EM.wahl[i] ? EM.erg[i] : "übersprungen");
+    return 4;
+  }
+  return 1;
 }
 
 // Assistent „Spule wechseln“ gegen den Schein-U1 durchspielen; how: 0 normal, 1 TPU, 2 im Druck. Rückgabe 4 = fertig

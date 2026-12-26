@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.0
+
+- **Alles einmessen:** Ein Knopf unter Wartung geht Bettschrauben, Düsenversatz, Bettvermessung und Resonanz nacheinander durch. Schritte lassen sich abwählen, am Ende steht alles auf einer Seite.
+- **Düsenversatz mit Bild:** Man sieht, welcher Kopf gerade gereinigt oder vermessen wird. Danach zeigt eine Tabelle, wie viel sich seit der letzten Messung geändert hat (ab 0,10 mm gelb).
+- **Resonanz mit Bild:** Richtung und aktuelle Frequenz live, danach die Werte im Vergleich zum letzten Mal.
+- Nach einem Düsenwechsel werden Düsenversatz und Bettvermessung zusammen angeboten.
+
 ## 0.17.9
 
 - **Der Schlitten hing beim Anheben des Betts noch über dem Teil.** Gemessen am U1: Die Vorderkante des leeren Schlittens liegt 66 mm vor dem Koordinatenpunkt, nicht 25 mm. Endless Print rechnet jetzt mit 67 mm und lässt davor 20 mm Luft. Hinten müssen die Teile dafür weiter vorne liegen: höchstens bis etwa Y 180.
