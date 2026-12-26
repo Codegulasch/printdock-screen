@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.7
+
+- Endless Print rechnet mit der gemessenen Schlittenkante: Sie liegt 25 mm vor dem Koordinatenpunkt (gemessen am U1, leerer Schlitten). Vorher waren 45 mm angenommen, dadurch standen nur 20 mm Luft zwischen Schlitten und Teil. Jetzt sind es 35 mm.
+- Das Protokoll nennt die Lage der Schlittenkante und die Luft zum Teil.
+
 ## 0.17.6
 
 - **Endless Print ging auf Firmware 2.0.0/2.1.x nicht:** Dort ist der Befehl `SET_KINEMATIC_POSITION` nicht freigeschaltet (erst 2.2.0). Der Drucker hat ihn stillschweigend ignoriert, deshalb kam „Must home X axis first“. Der Installer legt jetzt `extended/klipper/printdock-screen.cfg` mit `[force_move] enable_force_move: true` an (Besitzer `lava`, Rechte 644: Klipper liest die Datei als `lava`, mit Besitzer `root` startete Klipper nicht). Gilt nach dem Neustart des Druckers.

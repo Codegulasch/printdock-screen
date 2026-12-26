@@ -7,7 +7,9 @@
 // - Kein Zustand überlebt einen Neustart: danach passiert nichts von selbst.
 
 // Maße: Die Düse steht 5 mm tiefer als das Gehäuse, der leere Schlitten hängt bei Z 0 ebenfalls 5 mm über der Platte (gemessen). Geschoben wird mit dem leeren Schlitten, der Umriss ist großzügig angenommen.
-#define EL_UMRISS 45.f    // so weit um die Düse herum muss beim Absenken alles frei sein
+#define EL_VORNE 25.f     // gemessen (Stefan, 26.12.2026): die vordere Kante des leeren Schlittens liegt 25 mm vor dem Koordinatenpunkt
+#define EL_LUFT 35.f      // so viel Luft bleibt vor dem Schieben zwischen Schlittenkante und Teil
+#define EL_UMRISS (EL_VORNE + EL_LUFT) // so weit um den Koordinatenpunkt herum muss beim Absenken alles frei sein
 #define EL_DUESE 1.5f     // Z beim Schieben. Der leere Schlitten hängt bei Z 0 gemessen 5 mm über der Platte, hier also 6,5 mm
 #define EL_FLACH 10.f     // niedrigere Teile trifft das Gehäuse nicht sicher
 #define EL_HOCH 120.f     // höhere Teile kippen eher, als dass sie rutschen
@@ -331,7 +333,7 @@ static void el_anfang(void) {
   EL.pose = false;
   el_phase(EL_HOME);
   EL.teil = 0;
-  pds_log("endless: Teile bis Y %.0f, %.0f mm hoch, %d Bahnen, erste bei X %.0f, absetzen bei Y %.0f", EL.lage.y1, EL.lage.hoehe, EL.lage.n, EL.lage.bahn[0], el_y0());
+  pds_log("endless: Teile bis Y %.0f, %.0f mm hoch, %d Bahnen, erste bei X %.0f, absetzen bei Y %.0f (Schlittenkante bei Y %.0f, Luft %.0f mm)", EL.lage.y1, EL.lage.hoehe, EL.lage.n, EL.lage.bahn[0], el_y0(), el_y0() - EL_VORNE, EL_LUFT);
   EL.kopf = t < 0 ? 0 : t;
   // Nach PRINT_END stehen Kopf (X5 Y5) und Bett (Z200) fest, nur die Motoren sind aus. Kein G28: der setzt in der Firmware die Höhe zurück.
   // Nach 5 Minuten Leerlauf schaltet der U1 die Motoren wieder ab, dann wären alle Achsen verloren: Zeit verlängern.
@@ -865,7 +867,7 @@ static void el_ansicht(void) {
       break;
     case EL_FRAGE:
       el_text(r, "Hängt er ganz hinter den Teilen?", &kz_18b, C_TINTE);
-      snprintf(t, sizeof t, "Der Schlitten ist leer. Als Nächstes kommt das Bett hoch, bis er 6,5 mm über der Platte hängt, dann schiebt er nach vorne. Hinter dem Teil sind %.0f mm Luft geplant.", EL_UMRISS);
+      snprintf(t, sizeof t, "Der Schlitten ist leer. Als Nächstes kommt das Bett hoch, bis er 6,5 mm über der Platte hängt, dann schiebt er nach vorne. Hinter dem Teil sind %.0f mm Luft geplant.", EL_LUFT);
       el_text(r, t, &kz_13, C_TINTE);
       el_text(r, "Wird nur beim ersten Mal gefragt.", &kz_13, C_MATT);
       el_fuss("Nein, Stopp", B_RED, el_stopp_cb, 1);
