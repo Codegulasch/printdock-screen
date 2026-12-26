@@ -4,7 +4,7 @@
 
 A custom touchscreen UI for the **Snapmaker U1** – a **Codegulasch** project in the **Kunststoffzeugs** design. It replaces the Snapmaker UI (or HelixScreen) on the printer and will later get its jobs, spools and maintenance from [PrintDock](https://github.com/Codegulasch/printdock).
 
-> **Version 0.16.0** – the essentials of the Snapmaker UI work straight from the printer (Moonraker), even without PrintDock. Paired with PrintDock you also get jobs, spools and maintenance. The UI is in German for now.
+> **Version 0.17.0** – the essentials of the Snapmaker UI work straight from the printer (Moonraker), even without PrintDock. Paired with PrintDock you also get jobs, spools and maintenance. The UI is in German for now.
 
 | Print | Files | PrintDock jobs |
 |---|---|---|
@@ -22,6 +22,7 @@ Details:
 
 - **Print:** the part grows in 3D as it prints, with progress, time left and finish time, a timeline showing color changes and pauses, all four toolheads with their spools, and the bed. Pause, resume, cancel (with confirmation). When idle: preheat PLA/PETG, cool down.
 - **Safe start:** file check (nozzle, temperature, bed size), camera view of the plate before every start, a prompt after the first layer, start at a chosen time.
+- **Endless Print:** lets the plate cool down, pushes the parts off the bed with the toolhead, checks that the plate is clear and starts the next print. The door has to stay open; watch the first run.
 - **Maintenance:** condition of all four toolheads, guides for changing the hot end, cold pull and contacts, a help page with likely causes, motor vibration compensation (U1 firmware 2.2.0 or later).
 - **Quiet printing** by time or by hand, optional automatic resume after a power cut while the bed is still warm.
 - **Filament:** slots T0–T3 with material, colour, vendor and – if the RFID tag provides it – remaining weight. **Set filament** (material, vendor, variant, colour – like the Snapmaker UI, stored in the printer), switch tools. Locked for official Snapmaker-tagged spools and while printing.

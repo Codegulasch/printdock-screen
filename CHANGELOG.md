@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.0
+
+- **Endless Print:** Drucke nacheinander, ohne dass jemand die Platte leert. Nach jedem Druck kühlt die Platte ab, der Kopf schiebt die Teile nach vorne vom Bett, PDS prüft die Platte und startet nach 30 Sekunden den nächsten Druck. Zu finden unter Aufträge → Endless, mit Aufträgen aus PrintDock oder einer Datei, die sich wiederholt.
+- **Frei nur, wenn alles zustimmt:** Vergleich mit einem Foto der leeren Platte, KI des U1 und Abtasten der Druckplatte. Ohne Bild, ohne KI oder bei einem Fehler startet nichts. Erkennt die Kamera die Teile schon vor dem Abräumen nicht, zählt ihr Ergebnis nicht.
+- **Grenzen:** Teile zwischen 10 und 120 mm Höhe, ohne losen Rand (Skirt), hinten 45 mm Platz für den Kopf. Was nicht passt, lehnt PDS beim Aussuchen ab, bei Aufträgen aus PrintDock hält es nach dem Druck an.
+- **Schonend:** Der Kopf schiebt langsam, mit weniger Motorstrom, und misst nach jeder Bahn neu ein. „Stopp“ wirkt beim Schieben nach etwa einer Sekunde und hebt den Kopf an.
+- **Braucht:** offene Tür, Karton davor, Kamera und KI-Überwachung. In PrintDock muss „Platte frei bestätigen“ eingeschaltet sein. Nach einem Neustart des Displays läuft nichts von selbst weiter.
+
 ## 0.16.1
 
 - **Sicherheitsfehler behoben:** Die Pfeile für das Bett waren vertauscht, „hoch“ fuhr nach unten und umgekehrt. Jetzt fährt das Bett in die Richtung, die der Pfeil zeigt.

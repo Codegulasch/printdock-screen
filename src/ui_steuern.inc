@@ -114,7 +114,7 @@ static void kopf_cb(lv_event_t *e) {
   }
   K.will = k;
   if (homed) kopf_los();
-  else confirm(k < 0 ? "Kopf ablegen?" : "Kopf holen?", "Der Drucker fährt zuerst in die Grundstellung und tastet dabei das Bett vorne links an. Die Platte muss frei sein.", "Weiter", B_GO, kopf_los);
+  else confirm(k < 0 ? "Kopf ablegen?" : "Kopf holen?", "Der Drucker fährt zuerst in die Grundstellung und tastet dabei das Bett an, meist in der Mitte. Die Platte muss frei sein.", "Weiter", B_GO, kopf_los);
 }
 static void kopf_fertig(const state_t *st) {
   K.busy = false;

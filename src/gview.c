@@ -213,9 +213,22 @@ static bool full_path(const char *rel, char *out, size_t n) {
 static int m73 = -1; // letzte Restzeit aus M73
 static layer_t *cur_l; // Schicht, die der Leser gerade füllt
 static float len_t[16]; // Weg je Filament in cur_l
+static uint16_t raster[SZ_RASTER * SZ_RASTER];      // zur Datei in F, nur im Thread
+static uint16_t raster_pub[SZ_RASTER * SZ_RASTER];  // zum Bild der Startseite, unter lk
+static void raster_strecke(double x0, double y0, double x1, double y1, double z) {
+  uint16_t h = (uint16_t)(z <= 0 ? 0 : z > 6000 ? 60000 : z * 10 + 0.5);
+  int n = (int)(hypot(x1 - x0, y1 - y0) / (SZ_FELD / 2)) + 1;
+  for (int i = 0; i <= n; i++) {
+    int cx = (int)floor((x0 + (x1 - x0) * i / n) / SZ_FELD), cy = (int)floor((y0 + (y1 - y0) * i / n) / SZ_FELD);
+    if (cx < 0 || cy < 0 || cx >= SZ_RASTER || cy >= SZ_RASTER) continue;
+    uint16_t *r = &raster[cy * SZ_RASTER + cx];
+    if (h > *r) *r = h;
+  }
+}
 static void emit_index(const pst_t *s, double x, double y) {
   if (!cur_l || s->type == T_CUSTOM) return;
   if (cur_l->z < 0) cur_l->z = (float)s->z;
+  raster_strecke(s->x, s->y, x, y, s->z);
   float ax = (float)fmin(s->x, x), bx = (float)fmax(s->x, x), ay = (float)fmin(s->y, y), by = (float)fmax(s->y, y);
   if (ax < F.bx0) F.bx0 = ax;
   if (ay < F.by0) F.by0 = ay;
@@ -280,6 +293,7 @@ static bool index_file(const char *rel, uint32_t gen) {
   F.bx0 = F.by0 = 1e9f;
   F.bx1 = F.by1 = F.sx1 = F.sy1 = -1e9f;
   F.sx0 = F.sy0 = 1e9f;
+  memset(raster, 0, sizeof raster);
   L.idx = -1;
   cur_l = NULL;
   m73 = -1;
@@ -872,6 +886,7 @@ static void sz_raus(int idx, bool fertig) {
     }
   pthread_mutex_lock(&lk);
   memcpy(spub, aus, sizeof spub);
+  memcpy(raster_pub, raster, sizeof raster_pub);
   sz_streifen(&SI_);
   SI_.x0 = F.sx0, SI_.y0 = F.sy0, SI_.x1 = F.sx1, SI_.y1 = F.sy1;
   SI_.gx0 = F.bx0, SI_.gy0 = F.by0, SI_.gx1 = F.bx1, SI_.gy1 = F.by1;
@@ -1141,6 +1156,11 @@ void sz_ruhe(bool an) {
   if (!gleich) LOCKED(Z.ruhe = an);
 }
 void sz_info(sz_info_t *o) { READ(*o = SI_); }
+bool sz_raster(uint16_t *dst) {
+  bool r;
+  READ({ r = SI_.ok; if (r) memcpy(dst, raster_pub, sizeof raster_pub); });
+  return r;
+}
 bool sz_bild(uint32_t *dst) {
   bool r;
   READ({ r = SI_.ok; if (r) memcpy(dst, spub, sizeof spub); });

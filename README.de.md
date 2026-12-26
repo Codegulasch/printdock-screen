@@ -4,7 +4,7 @@
 
 Eigene Bedienoberfläche für das Touch-Display des **Snapmaker U1** – ein **Codegulasch**-Projekt im Design von **Kunststoffzeugs**. Sie ersetzt die Snapmaker-Oberfläche (oder HelixScreen) auf dem Drucker und bekommt später ihre Aufträge, Spulen und Wartungen aus [PrintDock](https://github.com/Codegulasch/printdock).
 
-> **Version 0.16.0** – alles Wichtige der Snapmaker-Oberfläche läuft direkt über den Drucker (Moonraker), auch ohne PrintDock. Mit PrintDock gekoppelt kommen Aufträge, Spulen und Wartung dazu.
+> **Version 0.17.0** – alles Wichtige der Snapmaker-Oberfläche läuft direkt über den Drucker (Moonraker), auch ohne PrintDock. Mit PrintDock gekoppelt kommen Aufträge, Spulen und Wartung dazu.
 
 | Druck | Dateien | PrintDock-Aufträge |
 |---|---|---|
@@ -17,6 +17,7 @@ Eigene Bedienoberfläche für das Touch-Display des **Snapmaker U1** – ein **C
 **Ohne PrintDock (direkt vom Drucker):**
 - **Druck:** Das Teil wächst räumlich mit, dazu Fortschritt, Restzeit und Fertig-Uhrzeit, ein Zeitstrahl mit Farbwechseln und Pausen, alle vier Köpfe mit Spule und das Bett. Pause, Fortsetzen, Abbrechen. **Anpassen** während des Drucks: Geschwindigkeit, Fluss, Z-Offset (Babystepping), Düse, Bett, Bauteillüfter. Hinweis, wenn ein Druck fertig, abgebrochen oder mit Fehler beendet ist.
 - **Sicher starten:** Datei-Check (Düse, Temperatur, Bettgröße), Kamerabild der Platte vor jedem Start, Nachfrage nach der ersten Schicht, Start zu einer gewählten Uhrzeit.
+- **Endless Print:** Platte abkühlen lassen, Teile mit dem Kopf vom Bett schieben, Platte prüfen, nächsten Druck starten. Die Tür muss dabei offen sein, den ersten Lauf nicht unbeaufsichtigt lassen.
 - **Wartung:** Zustand der vier Köpfe, Assistenten für Düse wechseln, Cold Pull und Kontakte, „Was ist los?“ mit Ursachen und nächstem Schritt, Vibrationsausgleich (ab U1-Firmware 2.2.0).
 - **Leise drucken** nach Uhrzeit oder von Hand, auf Wunsch nach einem Stromausfall von selbst weiter.
 - **Aufträge → Dateien:** alle G-Codes auf dem Drucker mit Vorschaubild, Druckzeit, Filament und Material. Details, **Drucken**, Löschen.

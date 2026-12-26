@@ -20,6 +20,7 @@ typedef struct {
   int quiet_from, quiet_to; // leise drucken (Stunden), -1 = aus
   int power_resume;      // nach Stromausfall von selbst weiter, solange das Bett noch warm ist
   int first_layer;       // nach der ersten Schicht Kamerabild zeigen und nachfragen
+  int endless_temp;      // Endless Print: Platte bis auf … °C abkühlen lassen, dann abräumen
   int alarm;             // großer Alarm bei Störung und ungeplanter Pause
   char light_on[96];     // G-Code für Licht an (leer = Knopf ausblenden)
   char light_off[96];

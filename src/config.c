@@ -25,6 +25,7 @@ void config_defaults(void) {
   g_cfg.sleep_min = 10;
   g_cfg.sleep_mode = 1;
   g_cfg.alarm = 1;
+  g_cfg.endless_temp = 30;
   g_cfg.first_layer = 1;
   g_cfg.quiet_from = g_cfg.quiet_to = -1;
   g_cfg.accent = F_AKZENT_STANDARD;
@@ -83,6 +84,8 @@ bool config_load(const char *path) {
   jint(o, "sleep_min", &g_cfg.sleep_min);
   jint(o, "sleep_mode", &g_cfg.sleep_mode);
   jint(o, "alarm", &g_cfg.alarm);
+  jint(o, "endless_temp", &g_cfg.endless_temp);
+  if (g_cfg.endless_temp < 25 || g_cfg.endless_temp > 45) g_cfg.endless_temp = 30;
   jint(o, "nozzle_change", &g_cfg.nozzle_change);
   jint(o, "quiet_from", &g_cfg.quiet_from);
   jint(o, "quiet_to", &g_cfg.quiet_to);
@@ -121,6 +124,7 @@ bool config_save(void) {
   cJSON_AddNumberToObject(o, "sleep_min", g_cfg.sleep_min);
   cJSON_AddNumberToObject(o, "sleep_mode", g_cfg.sleep_mode);
   cJSON_AddNumberToObject(o, "alarm", g_cfg.alarm);
+  cJSON_AddNumberToObject(o, "endless_temp", g_cfg.endless_temp);
   cJSON_AddNumberToObject(o, "nozzle_change", g_cfg.nozzle_change);
   cJSON_AddNumberToObject(o, "quiet_from", g_cfg.quiet_from);
   cJSON_AddNumberToObject(o, "quiet_to", g_cfg.quiet_to);

@@ -368,8 +368,13 @@ static void do_shutdown(void);
 static void koepfe_open(lv_event_t *e);
 static void platte_frei(confirm_cb_t ja, confirm_cb_t zurueck);
 static const char *action_text(const char *ac);
+static bool el_an(void);
+static void el_x_cb(void);
 static void ov_close(lv_event_t *e) {
-  (void)e;
+  if (e && OV.root && OV.kind == 24 && el_an()) { // Endless Print läuft: das Kreuz hält ihn an
+    el_x_cb();
+    return;
+  }
   if (OV.root && OV.kind == 12 && ly_pickmode) {
     prep_back();
     return;
@@ -647,8 +652,10 @@ static void cam_open(lv_event_t *e) {
   CAM.pending = false;
   CAM.req = 0;
 }
+static bool el_kamera(camimg_t *c);
 static void cam_tick(void) {
   camimg_t *c = data_take_camera();
+  if (c && el_kamera(c)) c = NULL;
   bool open = OV.root && (OV.kind == 7 || OV.kind == 17 || OV.kind == 18);
   if (c) {
     CAM.pending = false;
@@ -2509,11 +2516,17 @@ static void prep_opt_cb(lv_event_t *e) {
 }
 
 static void prep_start_do(void);
+static bool el_prep, el_prep_kommt; // Datei wird für Endless Print vorbereitet
+static void el_uebernehmen(void);
 static void prep_start_frei(void) { platte_frei(prep_start_do, prep_back); }
 static void prep_start_cb(lv_event_t *e) {
   (void)e;
   if (!PR.ji || !printer_ready()) {
     toast("Der Drucker ist gerade nicht bereit");
+    return;
+  }
+  if (el_prep) {
+    el_uebernehmen();
     return;
   }
   if (PR.schwer) confirm_ex("Trotzdem drucken?", PR.schwer_text, "Trotzdem drucken", B_RED, prep_start_frei, "Zurück", NULL);
@@ -2704,9 +2717,10 @@ static void prep_frame(void) {
   PR.pruef = PR.bild = NULL;
   lv_obj_t *b = ov_open(6, "Druck vorbereiten", true);
   label(b, "Datei wird gelesen …", &kz_13, C_MATT);
-  PR.start = button(OV.foot, "Drucken", B_GO, prep_start_cb, NULL);
+  PR.start = button(OV.foot, el_prep ? "Übernehmen" : "Drucken", B_GO, prep_start_cb, NULL);
   lv_obj_set_flex_grow(PR.start, 2);
   enable(PR.start, false);
+  if (el_prep) return;
   lv_obj_t *sp = button(OV.foot, "Später …", B_NORMAL, sp_open_cb, NULL);
   lv_obj_set_flex_grow(sp, 1);
   lv_obj_move_to_index(sp, 0);
@@ -2716,6 +2730,7 @@ static void prep_open(const char *path, const char *name) {
     toast("Der Drucker ist gerade nicht bereit");
     return;
   }
+  el_prep = el_prep_kommt;
   snprintf(PR.path, sizeof PR.path, "%s", path);
   snprintf(PR.name, sizeof PR.name, "%s", name);
   free(PR.ji);
@@ -3021,6 +3036,7 @@ static void jobs_zeigen(int tab) { // von der Startseite aus
   jobs_rebuild();
   ui_show(PAGE_JOBS);
 }
+static void el_open(lv_event_t *e);
 static void page_jobs(lv_obj_t *p) {
   lv_obj_t *c = col(p, 8);
   lv_obj_set_size(c, lv_pct(100), lv_pct(100));
@@ -3030,6 +3046,8 @@ static void page_jobs(lv_obj_t *p) {
     lv_obj_set_height(J.tab[i], 42);
     lv_obj_set_flex_grow(J.tab[i], 1);
   }
+  lv_obj_t *en = button(tr, "Endless", B_NORMAL, el_open, NULL);
+  lv_obj_set_size(en, 72, 42);
   J.refresh = button(tr, ICON_REFRESH, B_NORMAL, jobs_refresh_cb, NULL);
   lv_obj_set_size(J.refresh, 44, 42);
   lv_obj_set_style_text_font(lv_obj_get_child(J.refresh, 0), &kz_icons_14, 0);
@@ -3041,7 +3059,8 @@ static void page_jobs(lv_obj_t *p) {
 
 // ---------------------------------------------------------------- Seite: Wartung (Kalibrieren und Wartung aus PrintDock)
 
-enum { TAG_MESH = 201, TAG_MESH_PLATE = 202, TAG_SHAPER = 203, TAG_PA = 205, TAG_XY1 = 211, TAG_XY2 = 212, TAG_XY_PLATE = 213, TAG_SC1 = 221, TAG_SC2 = 222, TAG_SC3 = 223, TAG_VIB = 206, TAG_KOPF = 231 };
+enum { TAG_MESH = 201, TAG_MESH_PLATE = 202, TAG_SHAPER = 203, TAG_PA = 205, TAG_XY1 = 211, TAG_XY2 = 212, TAG_XY_PLATE = 213, TAG_SC1 = 221, TAG_SC2 = 222, TAG_SC3 = 223, TAG_VIB = 206, TAG_KOPF = 231, TAG_EL = 400 /* bis 449 */ };
+static void el_antwort(const state_t *st);
 static void kopf_fertig(const state_t *st); // Seite Steuern: Kopf geholt oder abgelegt
 static struct {
   lv_obj_t *state_lbl, *quit_btn, *cal_btn[6], *cal_karte[6], *vib_btn, *pd_box;
@@ -3410,6 +3429,10 @@ static void cal_check(const state_t *st) {
   if (st->done_seq == M.seen_seq) return;
   M.seen_seq = st->done_seq;
   if (st->done_tag == 301 /* TAG_PRINT */ && !st->done_ok) mr_gcode("SET_PAUSE_AT_LAYER ENABLE=0 LAYER=0");
+  if (st->done_tag >= TAG_EL && st->done_tag < TAG_EL + 50) {
+    el_antwort(st);
+    return;
+  }
   char t[240];
   switch (st->done_tag) {
     case TAG_KOPF: kopf_fertig(st); return;
@@ -5681,6 +5704,8 @@ static void activity_update(const state_t *st) {
   lv_obj_align(AC.time, LV_ALIGN_RIGHT_MID, -14, 0);
 }
 
+#include "ui_endless.inc"
+
 void ui_update(bool force) {
   static time_t last_clock;
   state_t st;
@@ -5726,11 +5751,12 @@ void ui_update(bool force) {
   if (plant) sz_zeige(PR.path, 0, true);
   else sz_zeige(druck || liegt ? st.filename : "", st.layer, liegt);
   sz_bett(druck && st.layer < 1 && st.bed.temp > 30 ? LV_CLAMP(1, (int)((st.bed.temp - 26) / 4.5f), 8) : 0);
-  sz_ruhe((rest && !saver_an()) || (!rest && cur_page != PAGE_START && !plant));
+  sz_ruhe(!el_will_lage() && ((rest && !saver_an()) || (!rest && cur_page != PAGE_START && !plant)));
   erste_schicht(&st);
   vs_tick(&st);
   an_tick(&st);
   sp_tick(&st);
+  el_tick(&st);
   leise_tick(&st);
   pl_tick(&st);
   sz_dunkel(saver_an());
@@ -5951,7 +5977,7 @@ void ui_sleep_tick(void) {
     last_bl_write = lv_tick_get();
   }
   if (alarm) return;
-  if (M.wait || sc_running() || fw_working() || AC.root) return; // wartet auf den Menschen: Display anlassen
+  if (el_bewegt() || M.wait || sc_running() || fw_working() || AC.root) return; // wartet auf den Menschen: Display anlassen
   uint32_t idle = lv_display_get_inactive_time(NULL);
   if (night_now() && idle > 60000u) return rest_enter(3);
   if (g_cfg.sleep_min <= 0 || idle < (uint32_t)g_cfg.sleep_min * 60000u) return;
@@ -5959,6 +5985,7 @@ void ui_sleep_tick(void) {
 }
 
 // Für Bildschirmfotos im Simulator: Übersicht bzw. Editor öffnen und wieder schließen
+static void elt_zeigen(int was);
 void ui_debug_open(int what) {
   state_t st;
   state_lock();
@@ -6058,6 +6085,8 @@ void ui_debug_open(int what) {
     spool_cb(NULL);
   } else if (what == 190) { // Steuern: Mehr
     mehr_open(NULL);
+  } else if (what >= 200 && what <= 208) { // Endless Print
+    elt_zeigen(what - 200);
   } else if (what >= 10 && what <= 12) {
     J.tab_sel = what - 10;
     jobs_rebuild();
@@ -6505,6 +6534,322 @@ int ui_steuern_test(void) {
   CHECK(!strncmp(g, "G28\nG90\nG1 Z20.0", 16), "ohne Grundstellung erst G28, dann absenken");
 #undef CHECK
   return bad == 0;
+}
+
+// Endless Print ohne Drucker: Antworten, Bilder und Zeit kommen vom Test
+static state_t elt;
+static void elt_quad(uint16_t *h, float x0, float y0, float x1, float y1, float z) {
+  for (int y = (int)(y0 / SZ_FELD); y < (int)(y1 / SZ_FELD); y++)
+    for (int x = (int)(x0 / SZ_FELD); x < (int)(x1 / SZ_FELD); x++) h[y * SZ_RASTER + x] = (uint16_t)(z * 10);
+}
+static camimg_t *elt_bild(int teil, float hell) { // teil: Kantenlänge eines hellen Teils in Bildpunkten, 0 = leere Platte
+  camimg_t *c = calloc(1, sizeof *c);
+  int W = 448, H = 252;
+  uint8_t *p = malloc((size_t)W * H * 4);
+  uint32_t r = 7;
+  for (int i = 0; i < W * H; i++) {
+    int x = i % W, y = i / W;
+    r = r * 1103515245u + 12345u;
+    float v = (y < 40 ? 130 : y > 220 ? 70 : 60 + x / 12.f) + (int)(r >> 16 & 7) - 3;
+    if (x >= 200 && x < 200 + teil && y >= 110 && y < 110 + teil) v = 190;
+    v *= hell;
+    p[4 * i] = p[4 * i + 1] = p[4 * i + 2] = (uint8_t)(v > 255 ? 255 : v);
+    p[4 * i + 3] = 255;
+  }
+  c->ok = true;
+  c->dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+  c->dsc.header.cf = LV_COLOR_FORMAT_ARGB8888;
+  c->dsc.header.w = W, c->dsc.header.h = H, c->dsc.header.stride = W * 4;
+  c->dsc.data = p;
+  c->dsc.data_size = (uint32_t)(W * H * 4);
+  return c;
+}
+static void elt_tick(uint32_t ms) { EL.vor += ms; el_tick(&elt); }
+static void elt_ok(bool ok, const char *msg) {
+  elt.done_seq++;
+  elt.done_tag = EL.tag;
+  elt.done_ok = ok;
+  snprintf(elt.done_msg, sizeof elt.done_msg, "%s", msg);
+  el_antwort(&elt);
+}
+static void elt_foto(int teil, float hell) {
+  for (int i = 0; i < 40 && !EL.will_foto; i++) elt_tick(1000);
+  for (int i = 0; i < 3 && EL.will_foto; i++) el_kamera(elt_bild(teil, hell));
+}
+static void elt_zu(void) {
+  while (dlg) dlg_close(NULL);
+  if (AL.root) lv_obj_delete(AL.root), AL.root = NULL;
+}
+static void elt_anfang(int n) { // drei Kopien einer Datei, erster Druck startet
+  elt_zu();
+  if (el_an()) el_beenden();
+  elt_zu();
+  free(PR.ji);
+  snprintf(PR.path, sizeof PR.path, "teil.gcode");
+  PR.ji = test_jobinfo();
+  EL.ji = *PR.ji;
+  EL.reiter = 1, EL.datei = true, EL.mal = n, EL.njob = n, EL.letztes = false;
+  snprintf(EL.path, sizeof EL.path, "teil.gcode");
+  snprintf(EL.name, sizeof EL.name, "Halterung Werkbank");
+  for (int i = 0; i < n; i++) snprintf(EL.job[i].name, sizeof EL.job[i].name, "%s", EL.name);
+  memset(EL.map, 0, sizeof EL.map);
+  state_lock();
+  g_state.job = JOB_IDLE, g_state.nexc = 0, g_state.klippy = KLIPPY_READY, g_state.nobj = 0;
+  g_state.ai.present = g_state.ai.main = g_state.ai.on[1] = true;
+  g_state.homed_xyz = true;
+  g_state.halter[0] = 1, g_state.halter[1] = 2, g_state.halter[2] = g_state.halter[3] = 1;
+  for (int i = 0; i < 4; i++) g_state.slot[i].loaded = true, g_state.ext[i].temp = 30;
+  g_state.bed.temp = 60;
+  memcpy(&elt, &g_state, sizeof elt);
+  state_unlock();
+  el_beginnen();
+}
+static void elt_job(job_t j) {
+  elt.job = j;
+  state_lock();
+  g_state.job = j;
+  state_unlock();
+  elt_tick(1000);
+}
+static void elt_druck(void) { // Druck läuft durch, Teil steht in der Mitte
+  static uint16_t h[SZ_RASTER * SZ_RASTER];
+  memset(h, 0, sizeof h);
+  elt_quad(h, 105, 90, 165, 150, 30);
+  elt_job(JOB_PRINTING);
+  el_lage(h, &EL.lage);
+  EL.lage_da = true;
+  elt_job(JOB_COMPLETE);
+}
+static void elt_schieben(void) { // von „kalt“ bis zum Foto danach
+  elt.bed.temp = 29;
+  elt_tick(1000);
+  elt_ok(true, "");
+  elt_tick(3000);
+  for (int i = 0; i < 400 && EL.ph == EL_BAHN; i++) elt_ok(true, "");
+  if (EL.ph == EL_POSE) elt_ok(true, "");
+}
+int ui_endless_test(void) {
+#define CHECK(c, t) do { bool ok_ = (c); printf("%s  %s\n", ok_ ? "ok  " : "FEHLT", t); bad += !ok_; } while (0)
+  int bad = 0, wo[4];
+  static uint16_t h[SZ_RASTER * SZ_RASTER];
+  static el_lage_t l;
+  static el_foto_t a, b;
+  // Lage
+  elt_quad(h, 105, 90, 165, 150, 30);
+  el_lage(h, &l);
+  CHECK(!l.grund[0] && fabsf(l.hoehe - 30) < .1f && fabsf(l.bahn[0] - 135) < 3, "ein Teil: erste Bahn geht durch die Mitte");
+  CHECK(l.n >= 2 && el_frei_um(h, l.tx, l.ty), "Antastpunkt ist frei");
+  CHECK(!el_frei_um(h, 135, 135), "Bettmitte wäre im Teil");
+  elt_quad(h, 200, 90, 220, 110, 6);
+  el_lage(h, &l);
+  CHECK(strstr(l.grund, "6,0 mm"), "zu flaches Teil daneben wird abgelehnt");
+  memset(h, 0, sizeof h);
+  elt_quad(h, 105, 90, 165, 150, 30);
+  elt_quad(h, 90, 75, 180, 78, .2f);
+  el_lage(h, &l);
+  CHECK(strstr(l.grund, "Skirt"), "loser Rand wird abgelehnt");
+  memset(h, 0, sizeof h);
+  elt_quad(h, 105, 90, 165, 150, 150);
+  el_lage(h, &l);
+  CHECK(strstr(l.grund, "kippt"), "zu hohes Teil wird abgelehnt");
+  memset(h, 0, sizeof h);
+  elt_quad(h, 105, 200, 165, 240, 30);
+  el_lage(h, &l);
+  CHECK(strstr(l.grund, "Hinten"), "zu weit hinten wird abgelehnt");
+  memset(h, 0, sizeof h);
+  elt_quad(h, 30, 30, 240, 219, 30);
+  el_lage(h, &l);
+  CHECK(strstr(l.grund, "zu voll"), "volle Platte wird abgelehnt");
+  memset(h, 0, sizeof h);
+  el_lage(h, &l);
+  CHECK(l.grund[0], "leere Datei wird abgelehnt");
+  // echte Datei durch den Leser: zwei Klötze, Startlinie im Startcode zählt nicht mit
+  sz_info_t z = { 0 };
+  sz_ruhe(false);
+  sz_zeige("kloetze.gcode", 0, true);
+  for (int i = 0; i < 200 && !z.ok && !z.fehler; i++) usleep(30000), sz_info(&z);
+  CHECK(z.ok && sz_raster(h), "Datei gelesen");
+  el_lage(h, &l);
+  CHECK(!l.grund[0] && fabsf(l.hoehe - 12) < .1f && fabsf(l.y1 - 150) <= 3, "Höhe und hintere Kante aus der Datei");
+  CHECK(fabsf(l.bahn[0] - 100) < 3 && fabsf(l.bahn[1] - 170) < 3, "je Teil eine Bahn durch die Mitte");
+  sz_zeige("", 0, false);
+  // Fotos
+  camimg_t *c = elt_bild(0, 1);
+  el_foto_lesen(c, &a), data_free_camera(c);
+  c = elt_bild(0, .8f), el_foto_lesen(c, &b), data_free_camera(c);
+  CHECK(el_vergleich(&a, 1, &b, wo) == 0, "gleiche Platte bei anderem Licht ist frei");
+  c = elt_bild(24, 1), el_foto_lesen(c, &b), data_free_camera(c);
+  CHECK(el_vergleich(&a, 1, &b, wo) >= EL_ANDERS && wo[0] == 25, "kleiner Rest wird gefunden");
+  c = elt_bild(0, .1f), el_foto_lesen(c, &b), data_free_camera(c);
+  CHECK(el_vergleich(&a, 1, &b, wo) < 0, "dunkles Bild zählt nicht als frei");
+  // ganzer Ablauf
+  int n = druck_starts;
+  elt_anfang(2);
+  CHECK(EL.ph == EL_FAHRT && strstr(EL.letzter, "G28\n") && druck_starts == n, "erst die leere Platte anfahren");
+  elt_ok(true, "");
+  elt_foto(0, 1);
+  CHECK(EL.ph == EL_START && druck_starts == n + 1, "nach dem Foto startet der erste Druck");
+  elt_druck();
+  CHECK(EL.ph == EL_VORHER, "nach dem Druck kommt das Foto mit Teil");
+  elt_foto(60, 1);
+  CHECK(EL.ph == EL_KUEHL && EL.sieht, "Kamera erkennt das Teil, Platte kühlt ab");
+  elt_tick(600000);
+  CHECK(EL.ph == EL_KUEHL, "warme Platte: nichts bewegt sich");
+  elt.bed.temp = 29, elt.ext[1].temp = 120;
+  elt_tick(1000);
+  CHECK(EL.ph == EL_KUEHL, "heiße Düse: nichts bewegt sich");
+  elt.ext[1].temp = 40;
+  elt_tick(1000);
+  CHECK(EL.ph == EL_HOME && strstr(EL.letzter, "G28 I") && strstr(EL.letzter, " J"), "antasten mit eigenem Punkt, nie in der Mitte");
+  elt_ok(true, "");
+  elt_tick(3000);
+  CHECK(EL.ph == EL_BAHN && EL.kopf == 1 && strstr(EL.letzter, "Z45.0 F900\nG1 X") && strstr(EL.letzter, "CURRENT=0.80"), "erst über die Teile, dann hinter ihnen absetzen, weniger Strom");
+  float y = 999;
+  bool runter = true, vorne = false, einmessen = false;
+  while (EL.ph == EL_BAHN && EL.bahn == 0) {
+    elt_ok(true, "");
+    char *p = strstr(EL.letzter, "G90\nG1 Y");
+    if (p) {
+      float v = (float)atof(p + 8);
+      runter &= v < y;
+      y = v;
+      vorne |= v == 0;
+    }
+    if (EL.bahn == 0 && strstr(EL.letzter, "G28 X Y")) einmessen = strstr(EL.letzter, "G1 Z45.0") && strstr(EL.letzter, "CURRENT=1.20");
+  }
+  CHECK(runter && vorne, "geschoben wird nur nach vorne, bis zur Kante");
+  CHECK(einmessen, "nach der Bahn: anheben, voller Strom, neu einmessen");
+  for (int i = 0; i < 400 && EL.ph == EL_BAHN; i++) elt_ok(true, "");
+  CHECK(EL.ph == EL_POSE && strstr(EL.letzter, "PARK_EXTRUDER"), "danach dieselbe Stellung wie beim Foto der leeren Platte");
+  elt_ok(true, "");
+  elt_foto(40, 1);
+  CHECK(EL.ph == EL_HOLEN && EL.nachgeschoben == 1, "liegt noch etwas: ein zweites Mal schieben");
+  for (int i = 0; i < 400 && EL.ph != EL_FOTO; i++) elt_ok(true, "");
+  elt_foto(0, .9f);
+  CHECK(EL.ph == EL_KI && strstr(EL.letzter, "DETECT_BED"), "Foto frei: dann fragt PDS die KI");
+  elt_ok(true, "");
+  CHECK(EL.ph == EL_PLATTE && strstr(EL.letzter, "DETECT_BED_PLATE") && strstr(EL.letzter, "G28 I"), "dann wird die Druckplatte geprüft");
+  elt_ok(true, "");
+  CHECK(EL.ph == EL_FREI && druck_starts == n + 1, "frei: Wartezeit läuft");
+  elt_tick(29000);
+  CHECK(druck_starts == n + 1, "vor Ablauf startet nichts");
+  elt_tick(2000);
+  CHECK(druck_starts == n + 2 && EL.ph == EL_START, "danach startet genau ein Druck");
+  elt_druck();
+  CHECK(EL.ph == EL_ENDE && EL.fertig == 2, "letztes Teil bleibt liegen, fertig");
+  elt_tick(60000);
+  CHECK(druck_starts == n + 2, "danach startet nichts mehr");
+  // Störungen
+#define BIS_KUEHL() do { elt_anfang(3); elt_ok(true, ""); elt_foto(0, 1); elt_druck(); elt_foto(60, 1); } while (0)
+  BIS_KUEHL();
+  n = druck_starts;
+  elt_schieben();
+  elt_foto(40, 1);
+  for (int i = 0; i < 400 && EL.ph != EL_FOTO; i++) elt_ok(true, "");
+  elt_foto(40, 1);
+  elt_tick(600000);
+  CHECK(EL.ph == EL_HALT && EL.nochmal && druck_starts == n, "auch nach dem zweiten Schieben belegt: Mensch muss ran");
+  el_frei_cb(NULL);
+  elt_foto(40, 1);
+  CHECK(EL.ph == EL_FREI && EL.nref == 2, "„Platte ist frei“ merkt sich das Aussehen");
+  BIS_KUEHL();
+  n = druck_starts;
+  elt_schieben();
+  elt_foto(0, 1);
+  elt_ok(false, "detected dirty bed");
+  elt_tick(600000);
+  CHECK(EL.ph == EL_HALT && !EL.nochmal && druck_starts == n, "KI sieht etwas: nichts startet");
+  BIS_KUEHL();
+  n = druck_starts;
+  elt_schieben();
+  elt.ai.on[1] = false;
+  state_lock(), g_state.ai.on[1] = false, state_unlock();
+  elt_foto(0, 1);
+  CHECK(EL.ph == EL_HALT, "KI ausgeschaltet: nicht frei");
+  BIS_KUEHL();
+  elt_schieben();
+  for (int i = 0; i < 40 && !EL.will_foto; i++) elt_tick(1000);
+  elt_tick(31000);
+  CHECK(EL.ph == EL_HALT, "kein Kamerabild: nicht frei");
+  elt_anfang(3), elt_ok(true, ""), elt_foto(0, 1), elt_druck(), elt_foto(0, 1);
+  CHECK(EL.ph == EL_KUEHL && !EL.sieht, "Kamera sieht das Teil vorher nicht");
+  elt_schieben();
+  elt_foto(0, 1);
+  CHECK(EL.ph == EL_HALT, "dann zählt ihr „frei“ auch nachher nicht");
+  BIS_KUEHL();
+  elt.bed.temp = 29;
+  elt_tick(1000), elt_ok(true, ""), elt_tick(3000);
+  elt_ok(true, ""), elt_ok(true, "");
+  el_stopp_cb(NULL);
+  elt_ok(true, "");
+  CHECK(EL.ph == EL_BAHN && strstr(EL.letzter, "G1 Z45.0") && strstr(EL.letzter, "CURRENT=1.20"), "Stopp mitten in der Bahn hebt den Kopf an");
+  elt_ok(true, "");
+  CHECK(EL.ph == EL_AUS, "danach ist Schluss");
+  BIS_KUEHL();
+  elt.bed.temp = 29;
+  elt_tick(1000), elt_ok(true, ""), elt_tick(3000);
+  elt_ok(false, "Move out of range");
+  CHECK(EL.ph == EL_HALT && !EL.geschoben, "Fehler beim Schieben: anhalten, Strom zurück");
+  BIS_KUEHL();
+  elt_job(JOB_PRINTING);
+  CHECK(EL.ph == EL_AUS, "fremder Druck beendet den Ablauf");
+  elt_anfang(3), elt_ok(true, ""), elt_foto(0, 1);
+  elt_job(JOB_PRINTING), elt_job(JOB_CANCELLED);
+  CHECK(EL.ph == EL_AUS, "abgebrochener Druck beendet den Ablauf");
+  elt_anfang(3), elt_ok(true, ""), elt_foto(0, 1);
+  elt_job(JOB_PRINTING);
+  snprintf(EL.lage.grund, sizeof EL.lage.grund, "Zu flach.");
+  EL.lage_da = true;
+  elt_job(JOB_COMPLETE);
+  elt_tick(1000);
+  CHECK(EL.ph == EL_HALT, "zu flach: von Hand, der Kopf fährt nicht los");
+  BIS_KUEHL();
+  elt.klippy = KLIPPY_SHUTDOWN;
+  elt_tick(1000);
+  CHECK(EL.ph == EL_AUS, "Klipper angehalten beendet den Ablauf");
+  elt_zu();
+#undef CHECK
+  return bad == 0;
+}
+// Bilder für die Anleitung, 0–8
+static void elt_zeigen(int was) {
+  if (was == 0) {
+    el_open((lv_event_t *)&elt); // nur „vom Benutzer“, das Ereignis wird nicht gelesen
+    EL.reiter = 0;
+    for (int i = 0; SP && i < 2; i++) snprintf(EL.job[EL.njob++].id, 48, "%s", SP->jobs[i].id);
+    el_open(NULL);
+    return;
+  }
+  if (was == 1) {
+    elt_anfang(8);
+    el_beenden();
+    EL.datei = true, EL.reiter = 1, EL.mal = 8;
+    el_open(NULL);
+    return;
+  }
+  elt_anfang(8), elt_ok(true, ""), elt_foto(0, 1);
+  if (was == 8) { elt_job(JOB_PRINTING); EL.lage_da = true; ov_open(24, "", true); el_ansicht(); return; }
+  elt_druck(), elt_foto(70, 1);
+  state_lock(), g_state.bed.temp = 41, state_unlock();
+  if (was >= 3) {
+    elt.bed.temp = 29;
+    elt_tick(1000), elt_ok(true, ""), elt_tick(3000);
+    for (int i = 0; i < 3; i++) elt_ok(true, "");
+  }
+  if (was >= 4) {
+    for (int i = 0; i < 400 && EL.ph == EL_BAHN; i++) elt_ok(true, "");
+    elt_ok(true, "");
+  }
+  if (was == 4) elt_foto(0, 1);
+  if (was == 5) elt_foto(0, 1), elt_ok(true, ""), elt_ok(true, "");
+  if (was == 6) {
+    elt_foto(40, 1);
+    for (int i = 0; i < 400 && EL.ph != EL_FOTO; i++) elt_ok(true, "");
+    elt_foto(40, 1);
+  }
+  if (was == 7) el_phase(EL_ENDE), EL.fertig = 8, EL.geraeumt = 7, EL.nachgeschoben = 1, EL.zeit = 41000;
+  elt_zu();
+  el_ansicht();
 }
 
 int ui_pause_test(const char *file) {

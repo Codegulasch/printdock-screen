@@ -266,6 +266,12 @@ static int run_flow(const char *url) {
     puts(ok ? "FERTIG" : "FEHLER");
     return !ok;
   }
+  if (getenv("PDS_ENDLESS")) { // Endless Print: Lage, Fotovergleich, Ablauf und Störungen – ohne Drucker
+    sim_state(1);
+    int ok = ui_endless_test();
+    puts(ok ? "FERTIG" : "FEHLER");
+    return !ok;
+  }
   mr_start(url, "");
   for (int i = 0; i < 40; i++) pump(50), ui_update(false);
   if (getenv("PDS_BUSY")) { // Anzeige „läuft gerade“
@@ -376,6 +382,8 @@ static int run_sim(const char *dir) {
     { PAGE_START, 75, "b6-heizt-auf", 0 }, { PAGE_START, 76, "b7-pause-hinweis", 0 }, { PAGE_START, 77, "b8-stoerung", 0 }, { PAGE_START, 74, "b5-start-ohne-printdock", 1 },
     { PAGE_JOBS, 54, "96-vorbereiten-pause", 1 }, { PAGE_JOBS, 55, "97-pause-schicht-waehlen", 1 },
 { PAGE_CONTROL, 190, "e1-steuern-mehr", 1 },
+    { PAGE_JOBS, 200, "f1-endless-auftraege", 1 }, { PAGE_JOBS, 201, "f2-endless-datei", 1 }, { PAGE_START, 202, "f3-endless-kuehlt", 1 }, { PAGE_START, 203, "f4-endless-abraeumen", 1 }, { PAGE_START, 204, "f5-endless-prueft", 1 },
+    { PAGE_START, 205, "f6-endless-frei", 1 }, { PAGE_START, 206, "f7-endless-nicht-frei", 1 }, { PAGE_START, 207, "f8-endless-fertig", 1 }, { PAGE_START, 208, "f9-endless-laeuft", 1 },
     { PAGE_MAINT, 56, "98-laeuft-heizt", 1 }, { PAGE_MAINT, 57, "99-laeuft-messen", 1 },
   };
   for (unsigned i = 0; i < sizeof shots / sizeof *shots; i++) {

@@ -55,6 +55,10 @@ void sz_bett(int waerme);         // 0 kalt … 8 heiß, färbt die Platte, sola
 void sz_dunkel(bool an);          // dunkler Hintergrund für die Ruhe-Anzeige
 void sz_ruhe(bool an);            // Startseite ist nicht zu sehen: nichts abfragen, nichts zeichnen
 void sz_info(sz_info_t *out);
+// Höhenraster des Gedruckten (alles außer Startcode), für Endless Print: SZ_RASTER² Felder, [y][x], y = 0 vorne, Höhe in 1/10 mm
+#define SZ_RASTER 90
+#define SZ_FELD 3.0f              // Kantenlänge eines Felds in mm
+bool sz_raster(uint16_t *dst);
 bool sz_bild(uint32_t *dst);      // SZ_W × SZ_H, ARGB8888
 
 // ---- Höhenkarte
