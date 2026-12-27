@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.18.2
+
+- **Geprüft wird nur noch die Druckplatte.** Bisher zählte das ganze Kamerabild, auch Gehäuse und Köpfe. Der Umriss ist auf dem Foto eingezeichnet.
+- **Auch die Farbe zählt:** ein rotes Teil, das so hell ist wie die Platte, wurde sonst übersehen.
+- **Das Foto nach dem Schieben wird angezeigt** (6 Sekunden), bevor es weitergeht. Vorher stand dort noch das Bild mit dem Teil.
+
+## 0.18.1
+
+- **Endless Print sieht die Platte:** Vor jedem Foto fährt das Bett auf Z 50. Bei Z 200 lag die Platte fast außerhalb des Bildes.
+- **Geschoben wird knapp unter der Oberkante** des niedrigsten Teils, damit die Platte tief bleibt und das Teil aus der Tür kommt.
+- Teile über 35 mm müssen weiter hinten liegen (ab etwa Y 92), weil der Kopf beim Foto vorne steht.
+
 ## 0.18.0
 
 - Start und Einstellungen ohne fremde Logos: beim Start steht nur noch der Name PrintDock Screen.

@@ -6553,7 +6553,7 @@ static camimg_t *elt_bild(int teil, float hell) { // teil: Kantenlänge eines he
     int x = i % W, y = i / W;
     r = r * 1103515245u + 12345u;
     float v = (y < 40 ? 130 : y > 220 ? 70 : 60 + x / 12.f) + (int)(r >> 16 & 7) - 3;
-    if (x >= 200 && x < 200 + teil && y >= 110 && y < 110 + teil) v = 190;
+    if (x >= 200 && x < 200 + teil && y >= 180 && y < 180 + teil) v = 190;
     v *= hell;
     p[4 * i] = p[4 * i + 1] = p[4 * i + 2] = (uint8_t)(v > 255 ? 255 : v);
     p[4 * i + 3] = 255;
@@ -6574,9 +6574,18 @@ static void elt_ok(bool ok, const char *msg) {
   snprintf(elt.done_msg, sizeof elt.done_msg, "%s", msg);
   cal_check(&elt); // derselbe Weg wie am Gerät
 }
+static void elt_hoch(void) { // vor dem Foto mit Teil fährt das Bett auf die Fotohöhe
+  if (EL.ph != EL_VORHER || EL.pose) return;
+  for (int i = 0; i < 40 && !EL.wartet && EL.ph == EL_VORHER; i++) elt_tick(1000);
+  if (EL.ph != EL_VORHER) return;
+  state_lock(), g_state.pos[2] = EL_FOTO_Z, state_unlock();
+  elt_ok(true, "");
+}
 static void elt_foto(int teil, float hell) {
+  elt_hoch();
   for (int i = 0; i < 40 && !EL.will_foto; i++) elt_tick(1000);
   for (int i = 0; i < 3 && EL.will_foto; i++) el_kamera(elt_bild(teil, hell));
+  if (EL.ph == EL_FOTO && EL.zeigen) elt_tick(7000);
 }
 static void elt_zu(void) {
   while (dlg) dlg_close(NULL);
@@ -6658,6 +6667,14 @@ int ui_endless_test(void) {
   el_lage(h, &l);
   CHECK(strstr(l.grund, "kippt"), "zu hohes Teil wird abgelehnt");
   memset(h, 0, sizeof h);
+  elt_quad(h, 105, 60, 165, 110, 60);
+  el_lage(h, &l);
+  CHECK(strstr(l.grund, "Vorne"), "hohes Teil vorne passt nicht unter den Kopf beim Foto");
+  memset(h, 0, sizeof h);
+  elt_quad(h, 105, 105, 165, 150, 100);
+  el_lage(h, &l);
+  CHECK(!l.grund[0], "hohes Teil weiter hinten geht");
+  memset(h, 0, sizeof h);
   elt_quad(h, 105, 200, 165, 240, 30);
   el_lage(h, &l);
   CHECK(strstr(l.grund, "Hinten"), "zu weit hinten wird abgelehnt");
@@ -6687,6 +6704,20 @@ int ui_endless_test(void) {
   CHECK(el_vergleich(&a, 1, &b, wo) >= EL_ANDERS && wo[0] == 25, "kleiner Rest wird gefunden");
   c = elt_bild(0, .1f), el_foto_lesen(c, &b), data_free_camera(c);
   CHECK(el_vergleich(&a, 1, &b, wo) < 0, "dunkles Bild zählt nicht als frei");
+  c = elt_bild(0, 1);
+  uint8_t *px = (uint8_t *)c->dsc.data;
+  for (int y = 0; y < 40; y++) for (int x = 0; x < 448; x++) px[(y * 448 + x) * 4] = px[(y * 448 + x) * 4 + 1] = px[(y * 448 + x) * 4 + 2] = 250;
+  el_foto_lesen(c, &b), data_free_camera(c);
+  CHECK(el_vergleich(&a, 1, &b, wo) == 0, "Änderung am Gehäuse über der Platte zählt nicht");
+  c = elt_bild(0, 1);
+  px = (uint8_t *)c->dsc.data;
+  for (int y = 180; y < 204; y++) for (int x = 200; x < 224; x++) { // rot, aber so hell wie die Platte
+    uint8_t *q = px + (y * 448 + x) * 4;
+    float v = q[1];
+    q[0] = q[1] = (uint8_t)(v * .72f), q[2] = (uint8_t)fminf(255, v * 1.65f);
+  }
+  el_foto_lesen(c, &b), data_free_camera(c);
+  CHECK(el_vergleich(&a, 1, &b, wo) >= EL_ANDERS, "rotes Teil wird an der Farbe erkannt");
   // ganzer Ablauf
   int n = druck_starts;
   elt_anfang(2);
@@ -6696,6 +6727,8 @@ int ui_endless_test(void) {
   CHECK(EL.ph == EL_START && druck_starts == n + 1, "nach dem Foto startet der erste Druck");
   elt_druck();
   CHECK(EL.ph == EL_VORHER, "nach dem Druck kommt das Foto mit Teil");
+  elt_tick(16000);
+  CHECK(strstr(EL.letzter, "G1 Z50") && strstr(EL.letzter, "SET_KINEMATIC_POSITION") && !strstr(EL.letzter, "G28") && !EL.will_foto, "erst das Bett auf die Fotohöhe, ohne Referenzieren");
   elt_foto(60, 1);
   CHECK(EL.ph == EL_KUEHL && EL.sieht, "Kamera erkennt das Teil, Platte kühlt ab");
   elt_tick(600000);
@@ -6708,9 +6741,9 @@ int ui_endless_test(void) {
   CHECK(EL.ph == EL_HOME && strstr(EL.letzter, "SET_KINEMATIC_POSITION") && !strstr(EL.letzter, "G28") && !strstr(EL.letzter, "A0") && strstr(EL.letzter, "TIMEOUT=3600"), "kein Referenzieren, kein Werkzeug, Leerlauf verlängert");
   elt_ok(true, "");
   elt_tick(3000);
-  CHECK(EL.ph == EL_BAHN && EL.kopf == 1 && strstr(EL.letzter, "F6000\nG1 Z45.0"), "hinter die Teile fahren, erst dann das Bett heben");
+  CHECK(EL.ph == EL_BAHN && EL.kopf == 1 && strstr(EL.letzter, "G1 Z45.0 F900\nG1 X"), "erst das Bett auf sichere Höhe, dann hinter die Teile");
   elt_ok(true, "");
-  CHECK(strstr(EL.letzter, "G1 Z1.5") && strstr(EL.letzter, "CURRENT=0.80"), "absetzen, weniger Strom");
+  CHECK(strstr(EL.letzter, "G1 Z15.0") && strstr(EL.letzter, "CURRENT=0.80"), "absetzen knapp unter der Oberkante, weniger Strom");
   float y = 999;
   bool runter = true, vorne = false, einmessen = false;
   while (EL.ph == EL_BAHN && EL.bahn == 0) {
@@ -6729,7 +6762,11 @@ int ui_endless_test(void) {
   for (int i = 0; i < 400 && EL.ph == EL_BAHN; i++) elt_ok(true, "");
   CHECK(EL.ph == EL_POSE && strstr(EL.letzter, "X5 Y5") && !strstr(EL.letzter, "G28"), "danach dieselbe Stellung wie beim Foto der leeren Platte");
   elt_ok(true, "");
-  elt_foto(40, 1);
+  for (int i = 0; i < 40 && !EL.will_foto; i++) elt_tick(1000);
+  for (int i = 0; i < 3 && EL.will_foto; i++) el_kamera(elt_bild(40, 1));
+  elt_tick(3000);
+  CHECK(EL.ph == EL_FOTO && EL.zeigen && EL.nachgeschoben == 0, "Foto nach dem ersten Schieben bleibt stehen, bevor es weitergeht");
+  elt_tick(4000);
   CHECK(EL.ph == EL_BAHN && EL.bahn == 0 && EL.nachgeschoben == 1 && !strstr(EL.letzter, " A0"), "liegt noch etwas: ein zweites Mal schieben, ohne Werkzeug");
   for (int i = 0; i < 400 && EL.ph != EL_FOTO; i++) elt_ok(true, "");
   elt_foto(0, .9f);
@@ -6805,7 +6842,11 @@ int ui_endless_test(void) {
   CHECK(EL.ph == EL_FRAGE && !strstr(EL.letzter, "Z1.5"), "erstes Mal: über den Teilen halten und fragen");
   g_cfg.path[0] = 0; // im Test nichts speichern
   el_steht_cb(NULL);
-  CHECK(EL.ph == EL_BAHN && strstr(EL.letzter, "Z1.5") && g_cfg.endless_geprueft, "nach dem Ja geht es weiter, gefragt wird nur einmal");
+  CHECK(EL.ph == EL_BAHN && strstr(EL.letzter, "Z15.0") && g_cfg.endless_geprueft, "nach dem Ja geht es weiter, gefragt wird nur einmal");
+  elt_anfang(3), elt_ok(true, ""), elt_foto(0, 1), elt_druck();
+  state_lock(), g_state.pos[2] = 90, state_unlock();
+  elt_tick(16000);
+  CHECK(EL.ph == EL_HALT && !strstr(EL.letzter, "G1 Z50 F900"), "Bett nach dem Druck woanders: es fährt nicht zum Foto");
   BIS_KUEHL();
   state_lock(), g_state.pos[2] = 90, state_unlock();
   elt.bed.temp = 29;

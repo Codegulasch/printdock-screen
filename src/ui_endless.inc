@@ -18,7 +18,9 @@
 #define EL_SPUR 45.f      // Abstand der Bahnen
 #define EL_SCHRITT 40.f   // Teilstück einer Bahn: so lange dauert es höchstens, bis „Stopp“ wirkt (1 s)
 #define EL_STROM 0.80f    // A beim Schieben, normal 1,2: der Motor gibt nach, bevor etwas bricht
-#define EL_FOTO_Z 200.f   // wie am Druckende
+#define EL_FOTO_Z 50.f    // Fotohöhe (am U1 verglichen: hier liegt die Platte am größten im Bild)
+#define EL_END_Z 200.f    // so hoch stellt PRINT_END das Bett
+#define EL_GRIFF 10.f     // Unterkante des Schlittens so weit unter der Oberkante: die Platte liegt tief, das Teil kommt aus der Tür
 #define EL_WARTEN 30      // s bis zum nächsten Start
 #define EL_MAX 20
 #define EL_BAHNEN 24
@@ -27,6 +29,7 @@
 typedef struct {
   char grund[160];        // leer = lässt sich abräumen
   float hoehe, y1;        // höchster Punkt, hinterste Kante
+  float flach, y0;        // niedrigstes Teil, vorderste Kante
   float tx, ty;           // freier Punkt zum Antasten
   int n;
   float bahn[EL_BAHNEN];  // X je Bahn, Teile zuerst
@@ -49,11 +52,12 @@ static void el_lage(const uint16_t *h, el_lage_t *o) {
   static int stapel[SZ_RASTER * SZ_RASTER];
   memset(o, 0, sizeof *o);
   memset(da, 0, sizeof da);
-  float x0 = 1e9f, x1 = 0, flach = 1e9f;
+  float x0 = 1e9f, x1 = 0, flach = 1e9f, y0 = 1e9f;
   int teile = 0;
   for (int i = 0; i < SZ_RASTER * SZ_RASTER; i++) {
     if (!h[i] || da[i]) continue;
     int n = 0, ax = SZ_RASTER, bx = 0, by = 0;
+    y0 = fminf(y0, (i / SZ_RASTER) * SZ_FELD); // die erste Zeile eines Teils ist seine vorderste
     float top = 0;
     stapel[n++] = i;
     da[i] = 1;
@@ -81,6 +85,7 @@ static void el_lage(const uint16_t *h, el_lage_t *o) {
     return;
   }
   for (float x = x0; x < x1 + EL_SPUR; x += EL_SPUR) el_bahn_dazu(o, x, 15); // danach die ganze Breite
+  o->flach = flach, o->y0 = y0;
   char z[16];
   if (flach < 1.5f) snprintf(o->grund, sizeof o->grund, "Um das Teil liegt ein loser Rand (Skirt). Den erwischt der Kopf nicht, im Slicer abschalten.");
   else if (flach < EL_FLACH) {
@@ -89,6 +94,7 @@ static void el_lage(const uint16_t *h, el_lage_t *o) {
     snprintf(o->grund, sizeof o->grund, "Ein Teil ist nur %s mm hoch. Zum Abräumen braucht es mindestens %.0f mm.", z, EL_FLACH);
   } else if (o->hoehe > EL_HOCH) snprintf(o->grund, sizeof o->grund, "Ein Teil ist %.0f mm hoch. Über %.0f mm kippt es eher, als dass es rutscht.", o->hoehe, EL_HOCH);
   else if (o->y1 + EL_UMRISS > ST_MAX) snprintf(o->grund, sizeof o->grund, "Hinten fehlt Platz: Der Kopf muss hinter die Teile passen. Im Slicer %.0f mm weiter nach vorne schieben.", ceilf(o->y1 + EL_UMRISS - ST_MAX));
+  else if (o->hoehe > EL_FOTO_Z - EL_HUB && y0 < 5 + EL_UMRISS) snprintf(o->grund, sizeof o->grund, "Vorne fehlt Platz: Für das Foto steht der Kopf dort, und das Teil ist höher als %.0f mm. Im Slicer %.0f mm weiter nach hinten schieben.", EL_FOTO_Z - EL_HUB, ceilf(5 + EL_UMRISS - y0));
   if (o->grund[0]) return;
   for (float y = 20; y <= 250; y += 23)
     for (float x = 15; x <= 255; x += 24)
@@ -103,7 +109,18 @@ static void el_lage(const uint16_t *h, el_lage_t *o) {
 #define EL_KX 56
 #define EL_KY 32
 #define EL_PX 8
-typedef struct { int w, h; float m[EL_KY][EL_KX], s[EL_KY][EL_KX], hell; } el_foto_t;
+typedef struct { int w, h; float m[EL_KY][EL_KX], s[EL_KY][EL_KX], rg[EL_KY][EL_KX], bg[EL_KY][EL_KX], hell; } el_foto_t;
+// Nur die Platte zählt, nicht das Gehäuse dahinter. Umriss im Kamerabild des U1 bei Bett Z 50 (EL_FOTO_Z), in Anteilen von Breite und Höhe.
+static const float EL_PLATTE_UM[][2] = { { .104f, .616f }, { .469f, .546f }, { .563f, .537f }, { .948f, .639f }, { .805f, 1.f }, { .240f, 1.f } };
+#define EL_ECKEN (int)(sizeof EL_PLATTE_UM / sizeof EL_PLATTE_UM[0])
+static bool el_auf_platte(float x, float y) {
+  bool in = false;
+  for (int i = 0, k = EL_ECKEN - 1; i < EL_ECKEN; k = i++) {
+    const float *a = EL_PLATTE_UM[i], *b = EL_PLATTE_UM[k];
+    if ((a[1] > y) != (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) in = !in;
+  }
+  return in;
+}
 static bool el_foto_lesen(const camimg_t *c, el_foto_t *f) {
   memset(f, 0, sizeof *f);
   if (!c->ok) return false;
@@ -112,15 +129,17 @@ static bool el_foto_lesen(const camimg_t *c, el_foto_t *f) {
   if (f->w < 10 || f->h < 10) return false;
   for (int y = 0; y < f->h; y++)
     for (int x = 0; x < f->w; x++) {
-      float a = 0, q = 0;
+      float a = 0, q = 0, rg = 0, bg = 0;
       for (int j = 0; j < EL_PX; j++) {
         const uint8_t *p = c->dsc.data + (y * EL_PX + j) * st + x * EL_PX * 4;
         for (int i = 0; i < EL_PX; i++, p += 4) {
           float v = p[0] * .11f + p[1] * .59f + p[2] * .30f;
           a += v, q += v * v;
+          rg += p[2] - p[1], bg += p[0] - p[1]; // Farbe: ein rotes Teil kann so hell sein wie die Platte
         }
       }
       a /= EL_PX * EL_PX, q = q / (EL_PX * EL_PX) - a * a;
+      f->rg[y][x] = rg / (EL_PX * EL_PX), f->bg[y][x] = bg / (EL_PX * EL_PX);
       f->m[y][x] = a, f->s[y][x] = q > 0 ? sqrtf(q) : 0;
       f->hell += a / (f->w * f->h);
     }
@@ -133,20 +152,25 @@ static int el_vergleich(const el_foto_t *ref, int nref, const el_foto_t *f, int 
   static float v[EL_KY * EL_KX];
   static int stapel[EL_KY * EL_KX];
   if (nref < 1 || f->w < 10) return -1;
-  memset(anders, 1, sizeof anders);
+  memset(anders, 0, sizeof anders);
+  int flaeche = 0;
+  for (int y = 0; y < f->h; y++)
+    for (int x = 0; x < f->w; x++)
+      if (el_auf_platte((x + .5f) / f->w, (y + .5f) / f->h)) anders[y][x] = 1, flaeche++;
   for (int r = 0; r < nref; r++) { // ein Kästchen ist in Ordnung, wenn es zu einem der freigegebenen Bilder passt
     if (ref[r].w != f->w || ref[r].h != f->h) return -1;
     int n = 0;
     for (int y = 0; y < f->h; y++)
       for (int x = 0; x < f->w; x++)
-        if (ref[r].m[y][x] > 8) v[n++] = f->m[y][x] / ref[r].m[y][x];
-    if (n < f->w * f->h / 4) return -1; // viel zu dunkel
+        if (el_auf_platte((x + .5f) / f->w, (y + .5f) / f->h) && ref[r].m[y][x] > 8) v[n++] = f->m[y][x] / ref[r].m[y][x];
+    if (n < flaeche / 4) return -1; // viel zu dunkel
     qsort(v, n, sizeof *v, el_fcmp);
     float g = v[n / 2];
     if (g < .4f || g > 2.5f) return -1; // Licht ganz anders als beim leeren Bild
     for (int y = 0; y < f->h; y++)
       for (int x = 0; x < f->w; x++)
-        if (fabsf(f->m[y][x] - g * ref[r].m[y][x]) < 20 && fabsf(f->s[y][x] - g * ref[r].s[y][x]) < 13) anders[y][x] = 0;
+        if (fabsf(f->m[y][x] - g * ref[r].m[y][x]) < 20 && fabsf(f->s[y][x] - g * ref[r].s[y][x]) < 13 &&
+            fabsf(f->rg[y][x] - g * ref[r].rg[y][x]) < 18 && fabsf(f->bg[y][x] - g * ref[r].bg[y][x]) < 18) anders[y][x] = 0;
   }
   int best = 0;
   for (int i = 0; i < f->h * f->w; i++) {
@@ -193,7 +217,7 @@ static struct {
   bool opt[3], datei;     // datei: es gibt eine übernommene Datei
   // laufender Druck
   el_lage_t lage;
-  bool lage_da, sieht, geschoben, pose, nochmal, stopp, versteckt;
+  bool lage_da, sieht, geschoben, pose, nochmal, stopp, versteckt, zeigen; // zeigen: das Foto danach steht auf dem Display
   int runde, bahn, teil, kopf, tag;
   bool wartet;            // Befehl läuft
   bool leerlauf;          // die Leerlauf-Zeit des U1 ist verlängert und muss zurück
@@ -227,6 +251,7 @@ static void el_phase(el_ph_t p) {
   EL.seit = el_ms();
   EL.wartet = false;
   EL.will_foto = false;
+  EL.zeigen = false;
   static const char *const n[] = { "aus", "Platte anfahren", "Foto leere Platte", "Start", "Druck", "Foto mit Teil", "abkühlen", "Kopf holen", "Kopf noch einmal holen", "schieben", "Frage: steht der Kopf richtig?", "Fotostellung", "Foto danach", "KI", "Druckplatte", "frei", "angehalten", "Aussehen merken", "fertig" };
   if (p != EL_AUS) pds_log("endless: Phase %s", n[p]);
 }
@@ -296,15 +321,16 @@ static void el_halt(bool nochmal, const char *fmt, ...) { // wartet auf den Mens
 // Bahn: über den Teilen nach hinten, absetzen, in Stücken nach vorne, anheben, vorne neu einmessen
 static float el_y0(void) { return EL.lage.y1 + EL_UMRISS; }
 static float el_hoch(void) { return fmaxf(EL.lage.hoehe + EL_HUB, ST_HUB); }
+static float el_tief(void) { return fmaxf(EL_DUESE, EL.lage.flach - 5 - EL_GRIFF); } // das niedrigste Teil bestimmt die Höhe
 static int el_stuecke(void) { return (int)ceilf(el_y0() / EL_SCHRITT); }
 static int el_heben(void) { return el_stuecke() + 2; } // Teil 0 anfahren, 1 absetzen, dann die Stücke, zuletzt anheben
 static void el_schieben(void) {
   char s[160];
-  if (EL.teil == 0) el_befehl("SET_KINEMATIC_POSITION\nG90\nG1 X%.1f Y%.1f F6000\nG1 Z%.1f F900\nM400", EL.lage.bahn[EL.bahn], el_y0(), el_hoch()); // erst fahren, dann das Bett heben
+  if (EL.teil == 0) el_befehl("SET_KINEMATIC_POSITION\nG90\nG1 Z%.1f F900\nG1 X%.1f Y%.1f F6000\nM400", el_hoch(), EL.lage.bahn[EL.bahn], el_y0()); // erst das Bett, dann fahren: auf Fotohöhe ragen Teile in den Fahrweg
   else if (EL.teil == 1) {
     el_strom(s, sizeof s, EL_STROM);
     EL.geschoben = true;
-    el_befehl("SET_KINEMATIC_POSITION\nG90\nG1 Z%.1f F600\nM400\n%s", EL_DUESE, s);
+    el_befehl("SET_KINEMATIC_POSITION\nG90\nG1 Z%.1f F600\nM400\n%s", el_tief(), s);
   } else if (EL.teil < el_heben()) {
     float y = el_y0() - (EL.teil - 1) * EL_SCHRITT;
     el_befehl("SET_KINEMATIC_POSITION\nG90\nG1 Y%.1f F2400\nM400", y < EL_ENDE_Y ? EL_ENDE_Y : y);
@@ -315,9 +341,9 @@ static void el_schieben(void) {
 }
 // Solange Teile auf der Platte liegen, wird die Höhe nie angetastet: PRINT_END stellt das Bett auf Z 200 und schaltet nur die Motoren ab.
 // SET_KINEMATIC_POSITION ohne Werte erklärt die letzte bekannte Position wieder für gültig. Am U1 galten die Achsen schon beim nächsten Befehl wieder als nicht referenziert, darum steht er vor jeder Fahrt. Sackt das Bett etwas ab, wird der Abstand nur größer.
-static void el_anfang(void) {
+static bool el_bett_bei(float soll, const char *sonst) { // Köpfe geparkt und Bett dort, wo es sein muss?
   state_lock();
-  bool da = g_state.has_pos && fabsf(g_state.pos[2] - EL_FOTO_Z) < 4;
+  bool da = g_state.has_pos && fabsf(g_state.pos[2] - soll) < 4;
   float z = g_state.pos[2];
   int t = g_state.active_tool;
   bool geparkt = true;
@@ -325,18 +351,29 @@ static void el_anfang(void) {
   state_unlock();
   if (!geparkt) {
     el_halt(false, "Ein Kopf hängt nicht in seiner Ablage. Bitte Köpfe prüfen und von Hand abräumen.");
-    return;
+    return false;
   }
   if (!da) {
-    el_halt(false, "Das Bett steht nicht da, wo es nach dem Druck sein sollte (Z %.0f statt %.0f). Bitte von Hand abräumen.", z, EL_FOTO_Z);
-    return;
+    el_halt(false, "%s (Z %.0f statt %.0f). Bitte von Hand abräumen.", sonst, z, soll);
+    return false;
   }
+  EL.kopf = t < 0 ? 0 : t;
+  return true;
+}
+// Nach dem Druck steht das Bett unten: für das Foto mit Teil hoch auf die Fotohöhe, ohne zu referenzieren
+static void el_foto_hoehe(void) {
+  if (!el_bett_bei(EL_END_Z, "Das Bett steht nicht da, wo es nach dem Druck sein sollte")) return;
+  EL.leerlauf = true;
+  ui_wake();
+  el_befehl("SET_IDLE_TIMEOUT TIMEOUT=3600\nSET_KINEMATIC_POSITION\nG90\nG1 Z%.0f F900\nM400", EL_FOTO_Z);
+}
+static void el_anfang(void) {
+  if (!el_bett_bei(EL_FOTO_Z, "Das Bett steht nicht mehr auf der Fotohöhe")) return;
   EL.pose = false;
   el_phase(EL_HOME);
   EL.teil = 0;
   pds_log("endless: Teile bis Y %.0f, %.0f mm hoch, %d Bahnen, erste bei X %.0f, absetzen bei Y %.0f (Schlittenkante bei Y %.0f, Luft %.0f mm)", EL.lage.y1, EL.lage.hoehe, EL.lage.n, EL.lage.bahn[0], el_y0(), el_y0() - EL_VORNE, EL_LUFT);
-  EL.kopf = t < 0 ? 0 : t;
-  // Nach PRINT_END stehen Kopf (X5 Y5) und Bett (Z200) fest, nur die Motoren sind aus. Kein G28: der setzt in der Firmware die Höhe zurück.
+  // Kopf (X5 Y5) und Bett (Fotohöhe) stehen fest. Kein G28: der setzt in der Firmware die Höhe zurück.
   // Nach 5 Minuten Leerlauf schaltet der U1 die Motoren wieder ab, dann wären alle Achsen verloren: Zeit verlängern.
   EL.leerlauf = true;
   el_befehl("M107\nM106 P2 S0\nSET_IDLE_TIMEOUT TIMEOUT=3600\nSET_KINEMATIC_POSITION\nM400");
@@ -370,6 +407,7 @@ static void el_antwort(const state_t *st) {
   }
   switch (EL.ph) {
     case EL_FAHRT: el_phase(EL_REF); break;
+    case EL_VORHER: EL.pose = true; break; // Bett ist oben, jetzt das Foto
     case EL_HOME: el_phase(EL_BAHN); EL.bahn = EL.teil = 0; el_schieben(); break;
     case EL_HOLEN: el_phase(EL_BAHN); EL.bahn = EL.teil = 0; el_schieben(); break;
     case EL_BAHN:
@@ -389,7 +427,7 @@ static void el_antwort(const state_t *st) {
         EL.teil = 0;
         if (++EL.bahn >= EL.lage.n) {
           el_phase(EL_POSE);
-          el_befehl("SET_KINEMATIC_POSITION\nG90\nG1 Z%.0f F1200\nG1 X5 Y5 F6000\nM400", EL_FOTO_Z); // wie nach dem Druck, ohne Werkzeug
+          el_befehl("SET_KINEMATIC_POSITION\nG90\nG1 X5 Y5 F6000\nG1 Z%.0f F1200\nM400", EL_FOTO_Z); // wie beim Foto der leeren Platte: erst zurück, dann das Bett
           break;
         }
       }
@@ -402,6 +440,8 @@ static void el_antwort(const state_t *st) {
   }
 }
 
+#define EL_ZEIGEN 6000 // ms bleibt das Foto danach stehen
+static void el_urteil(const state_t *st);
 // Bild ist da (oder endgültig nicht: f NULL)
 static void el_foto_da(const state_t *st, const el_foto_t *f) {
   EL.will_foto = false;
@@ -429,6 +469,16 @@ static void el_foto_da(const state_t *st, const el_foto_t *f) {
     else el_start_kuehlen();
     return;
   }
+  if (EL.ph == EL_FOTO && EL.abw >= 0) { // erst ansehen lassen, dann weiter (el_schritt)
+    EL.zeigen = true;
+    EL.seit = el_ms();
+    EL.gezeigt = EL_AUS;
+    ui_wake();
+    return;
+  }
+  el_urteil(st);
+}
+static void el_urteil(const state_t *st) {
   if (EL.abw < 0) el_halt(false, "Ohne brauchbares Kamerabild lässt sich nicht prüfen, ob die Platte frei ist.");
   else if (!EL.sieht) el_halt(false, "Die Kamera hat die Teile schon vor dem Abräumen nicht erkannt. Sieh selbst nach, ob alles weg ist.");
   else if (EL.abw >= EL_ANDERS) {
@@ -563,7 +613,7 @@ static void el_druck_fertig(const state_t *st) {
   else if (weg) el_halt(false, "Im Druck wurde ein Teil übersprungen, ein Rest davon kann flach auf der Platte liegen. Bitte von Hand abräumen.");
   else {
     el_phase(EL_VORHER);
-    EL.pose = true; // PRINT_END stellt Bett und Kopf genau so ab wie beim Foto der leeren Platte
+    EL.pose = false; // das Bett muss erst auf die Fotohöhe
   }
 }
 static void el_schritt(const state_t *st);
@@ -629,7 +679,9 @@ static void el_schritt(const state_t *st) {
       if (EL.lage_da && EL.lage.grund[0]) el_halt(false, "%s Bitte von Hand abräumen.", EL.lage.grund);
       else if (!EL.lage_da) {
         if (el_dauer() > 5 * 60000u) el_halt(false, "Die Lage der Teile ließ sich nicht aus der Datei lesen. Bitte von Hand abräumen.");
-      } else if (!EL.will_foto && el_dauer() > 15000) {
+      } else if (!EL.pose) {
+        if (!EL.wartet && el_dauer() > 15000) el_foto_hoehe();
+      } else if (!EL.will_foto) {
         if (st->light != 1 && g_cfg.light_on[0]) mr_gcode("%s", g_cfg.light_on);
         el_foto_holen();
       }
@@ -644,7 +696,9 @@ static void el_schritt(const state_t *st) {
     }
     case EL_HOME: break; // die Antwort des Druckers geht weiter
     case EL_FOTO:
-      if (!EL.will_foto && el_dauer() > 4000) el_foto_holen();
+      if (EL.zeigen) {
+        if (el_dauer() >= EL_ZEIGEN) el_urteil(st);
+      } else if (!EL.will_foto && el_dauer() > 4000) el_foto_holen();
       break;
     case EL_LERNEN:
       if (!EL.will_foto) el_foto_holen();
@@ -767,6 +821,12 @@ static void el_kamerabild(lv_obj_t *k, bool marke) {
   lv_image_set_pivot(im, 0, 0);
   lv_image_set_scale(im, 256 * w / W);
   lv_obj_set_pos(im, (268 - w) / 2, (162 - h) / 2);
+  static lv_point_precise_t um[EL_ECKEN + 1]; // was verglichen wird, sieht man auf dem Bild
+  for (int i = 0; i <= EL_ECKEN; i++) um[i].x = (268 - w) / 2 + EL_PLATTE_UM[i % EL_ECKEN][0] * (w - 1), um[i].y = (162 - h) / 2 + EL_PLATTE_UM[i % EL_ECKEN][1] * (h - 1);
+  lv_obj_t *li = lv_line_create(k);
+  lv_line_set_points(li, um, EL_ECKEN + 1);
+  lv_obj_set_style_line_width(li, 1, 0);
+  lv_obj_set_style_line_color(li, C(C_AKZENT), 0);
   if (!marke || EL.abw < EL_ANDERS) return;
   float f = EL_PX * (float)w / W;
   lv_obj_t *m = box(k);
@@ -814,10 +874,10 @@ static void el_ansicht(void) {
   EL.gross = EL.klein = EL.bar = EL.malerei = NULL;
   EL.gemalt = -1;
   el_seiten(b, &l, &r);
-  if (EL.ph == EL_KUEHL || EL.ph == EL_VORHER || EL.ph == EL_HOME || EL.ph == EL_HOLEN || EL.ph == EL_BAHN || EL.ph == EL_FRAGE || EL.ph == EL_FAHRT || EL.ph == EL_DRUCK || EL.ph == EL_ENDE) {
+  if (EL.ph == EL_KUEHL || EL.ph == EL_VORHER || EL.ph == EL_HOME || EL.ph == EL_HOLEN || EL.ph == EL_BAHN || EL.ph == EL_FRAGE || EL.ph == EL_FAHRT || EL.ph == EL_DRUCK || EL.ph == EL_ENDE || EL.ph == EL_POSE || (EL.ph == EL_FOTO && !EL.zeigen)) {
     EL.malerei = bild_neu(l, 206, 162, &EL.b);
     el_malen(EL.ph == EL_FAHRT || (EL.ph == EL_ENDE && EL.letztes) ? 2 : EL.ph == EL_HOLEN || EL.ph == EL_BAHN || EL.ph == EL_FRAGE ? 1 : 0, 0);
-  } else el_kamerabild(l, EL.ph == EL_HALT && EL.pose);
+  } else el_kamerabild(l, (EL.ph == EL_HALT && EL.pose) || EL.zeigen);
 
   if (EL.ph != EL_FAHRT && EL.ph != EL_REF && EL.ph != EL_ENDE && EL.ph != EL_FREI) {
     snprintf(t, sizeof t, "%d von %d fertig", EL.fertig, EL.njob);
@@ -880,6 +940,7 @@ static void el_ansicht(void) {
     case EL_PLATTE:
     case EL_LERNEN: {
       el_text(r, "Ist alles weg?", &kz_18b, C_TINTE);
+      if (EL.zeigen) el_text(r, EL.abw < EL_ANDERS ? "Die Platte sieht leer aus." : EL.runde == 0 ? "Da liegt noch etwas. Gleich wird noch einmal geschoben." : "Da liegt noch etwas.", &kz_13b, EL.abw < EL_ANDERS ? C_GUT : C_WARN);
       static const char *was[3] = { "Vergleich mit leerer Platte", "KI des U1", "Druckplatte liegt richtig" };
       int fertig = EL.ph == EL_KI ? 1 : EL.ph == EL_PLATTE ? 2 : 0;
       for (int i = 0; i < 3; i++) {

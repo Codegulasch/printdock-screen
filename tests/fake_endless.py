@@ -12,7 +12,8 @@ def fehlt(t): log("FEHLT ", t)
 def bild():
     im = Image.new("RGB", (640, 360), (70, 74, 78)); d = ImageDraw.Draw(im)
     d.rectangle((0, 0, 640, 60), fill=(130, 130, 134)); d.polygon([(120, 90), (520, 90), (600, 330), (40, 330)], fill=(96, 98, 102))
-    if S["teil"]: d.rectangle((270, 150, 370, 230), fill=(40, 170, 80))
+    if abs(S["z"] - 50) > 4: d.rectangle((0, 250, 640, 360), fill=(20, 20, 20)) # nur auf Fotohöhe sieht das Bild so aus wie die Referenz
+    if S["teil"]: d.rectangle((270, 250, 370, 320), fill=(40, 170, 80))
     b = io.BytesIO(); im.save(b, "JPEG", quality=88); return b.getvalue()
 def zeile(l):
     w = l.split(); c = w[0]; p = {k[0]: float(k[1:]) for k in w[1:] if re.fullmatch(r"[A-Z]-?[\d.]+", k)}
@@ -52,7 +53,7 @@ def tick():
         S.update(job="complete", teil=True, z=200.0, x=5.0, y=5.0, kopf=None, homed="", kalt=time.time())
 def status():
     tick()
-    bett = 60.0 if S["job"] == "printing" else max(24.0, 60 - 8 * (time.time() - S["kalt"]))
+    bett = 60.0 if S["job"] == "printing" else max(24.0, 60 - 2 * (time.time() - S["kalt"]))
     r = {"webhooks": {"state": "ready"}, "print_stats": {"state": S["job"], "filename": "kloetze.gcode" if S["starts"] else "", "print_duration": 60},
          "toolhead": {"extruder": "extruder1", "homed_axes": S["homed"]}, "heater_bed": {"temperature": bett, "target": 0},
          "gcode_move": {"gcode_position": [S["x"], S["y"], S["z"], 0], "speed_factor": 1, "extrude_factor": 1},
