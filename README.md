@@ -2,6 +2,8 @@
 
 *[Deutsch](README.de.md)*
 
+**[See how PrintDock, Screen and Station work together, with a clickable demo](https://codegulasch.github.io/printdock/)** (German)
+
 **A custom touchscreen UI for the Snapmaker U1.** Large, calm and visual: the part grows in 3D as it prints, all four toolheads show their spools, assistants guide you step by step. It replaces the Snapmaker UI (or HelixScreen) without modifying the firmware, and gets jobs, spools and maintenance from [PrintDock](https://github.com/Codegulasch/printdock).
 
 ![PrintDock Screen in motion](docs/live.gif)

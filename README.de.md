@@ -2,6 +2,8 @@
 
 *[English](README.md)*
 
+**[So arbeiten PrintDock, Screen und Station zusammen, mit Demo zum Durchtippen](https://codegulasch.github.io/printdock/)**
+
 **Eine eigene Oberfläche für das Touch-Display des Snapmaker U1.** Groß, ruhig und mit Bildern: Das Teil wächst räumlich mit, alle vier Köpfe zeigen ihre Spule, Assistenten führen Schritt für Schritt. Sie ersetzt die Snapmaker-Oberfläche (oder HelixScreen), ohne die Firmware zu verändern, und holt Aufträge, Spulen und Wartung aus [PrintDock](https://github.com/Codegulasch/printdock).
 
 ![PrintDock Screen in Bewegung](docs/live.gif)
