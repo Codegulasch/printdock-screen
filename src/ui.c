@@ -64,7 +64,6 @@ LV_IMAGE_DECLARE(sym_hoch);
 LV_IMAGE_DECLARE(sym_runter);
 LV_IMAGE_DECLARE(sym_links);
 LV_IMAGE_DECLARE(sym_rechts);
-LV_IMAGE_DECLARE(img_logo_360);
 
 static lv_color_t C(uint32_t c) { return lv_color_hex(c); }
 
@@ -4130,7 +4129,7 @@ static void page_settings(lv_obj_t *p) {
   E.sys_btn[1] = button(br, "Herunterfahren", B_NORMAL, shutdown_cb, NULL);
   lv_obj_set_flex_grow(E.sys_btn[0], 1);
   lv_obj_set_flex_grow(E.sys_btn[1], 1);
-  lv_obj_t *foot = label(c, "PrintDock Screen " PDS_VERSION ", ein codegulasch-Projekt", &kz_12, C_MATT);
+  lv_obj_t *foot = label(c, "PrintDock Screen " PDS_VERSION, &kz_12, C_MATT);
   lv_obj_set_width(foot, lv_pct(100));
   lv_obj_set_style_text_align(foot, LV_TEXT_ALIGN_CENTER, 0);
 }
@@ -4422,13 +4421,15 @@ void ui_splash(void) {
   lv_obj_set_style_bg_color(s, C(C_GRUND), 0);
   lv_obj_set_style_bg_opa(s, LV_OPA_COVER, 0);
   lv_obj_remove_flag(s, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_t *img = lv_image_create(s);
-  lv_image_set_src(img, &img_logo_360);
-  lv_obj_align(img, LV_ALIGN_CENTER, 0, -14);
-  lv_obj_align(label(s, "PrintDock Screen startet", &kz_15b, C_TINTE), LV_ALIGN_CENTER, 0, 44);
-  lv_obj_align(label(s, "Version " PDS_VERSION, &kz_13, C_MATT), LV_ALIGN_CENTER, 0, 70);
-  lv_obj_t *v = label(s, "Ein codegulasch-Projekt", &kz_12, C_MATT);
-  lv_obj_align(v, LV_ALIGN_BOTTOM_MID, 0, -14);
+  lv_obj_align(label(s, "PrintDock Screen", &kz_30b, C_TINTE), LV_ALIGN_CENTER, 0, -30);
+  lv_obj_t *strich = lv_obj_create(s);
+  lv_obj_remove_style_all(strich);
+  lv_obj_set_size(strich, 56, 4);
+  lv_obj_set_style_radius(strich, 2, 0);
+  lv_obj_set_style_bg_color(strich, C(C_DUNKEL), 0);
+  lv_obj_set_style_bg_opa(strich, LV_OPA_COVER, 0);
+  lv_obj_align(strich, LV_ALIGN_CENTER, 0, 2);
+  lv_obj_align(label(s, "startet, Version " PDS_VERSION, &kz_13, C_MATT), LV_ALIGN_CENTER, 0, 30);
 }
 
 void ui_create(void) {

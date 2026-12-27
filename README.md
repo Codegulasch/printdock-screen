@@ -2,15 +2,43 @@
 
 *[Deutsch](README.de.md)*
 
-A custom touchscreen UI for the **Snapmaker U1** – a **Codegulasch** project in the **Kunststoffzeugs** design. It replaces the Snapmaker UI (or HelixScreen) on the printer and will later get its jobs, spools and maintenance from [PrintDock](https://github.com/Codegulasch/printdock).
+**A custom touchscreen UI for the Snapmaker U1.** Large, calm and visual: the part grows in 3D as it prints, all four toolheads show their spools, assistants guide you step by step. It replaces the Snapmaker UI (or HelixScreen) without modifying the firmware, and gets jobs, spools and maintenance from [PrintDock](https://github.com/Codegulasch/printdock).
 
-> **Version 0.18.0** – the essentials of the Snapmaker UI work straight from the printer (Moonraker), even without PrintDock. Paired with PrintDock you also get jobs, spools and maintenance. The UI is in German for now.
+![PrintDock Screen in motion](docs/live.gif)
 
-| Print | Files | PrintDock jobs |
-|---|---|---|
-| ![Print](docs/bilder/b1-start-druck.png) | ![Files](docs/bilder/51-dateien.png) | ![PrintDock](docs/bilder/53-printdock.png) |
-| **Prepare print** | **Filament** | **Tune print** |
-| ![Prepare](docs/bilder/60-druck-vorbereiten.png) | ![Filament](docs/bilder/55-filament-pd.png) | ![Tune](docs/bilder/57-druck-anpassen.png) |
+<sub>All pictures come from the simulator, i.e. the same program that runs on the printer.</sub>
+
+> **Version 0.18.0.** The essentials work straight from the printer (Moonraker), even without PrintDock. The new “calibrate everything” run has not been tried on a real printer yet. Endless Print moves the toolhead against parts on the bed: watch your first runs. The interface is German for now.
+
+## Better together
+
+PrintDock, PrintDock Screen and PrintDock Station are **built to work together**: one look, one set of colours, one shared spool inventory. Each is useful on its own (Screen and Station in part), but they are at their best as a set.
+
+<table><tr>
+<td width="33%" valign="top" align="center"><a href="https://github.com/Codegulasch/printdock"><img src="https://raw.githubusercontent.com/Codegulasch/printdock/main/docs/screenshots/board.png" alt="" width="100%"></a><br><b><a href="https://github.com/Codegulasch/printdock">PrintDock</a></b></td>
+<td width="33%" valign="top" align="center"><a href="https://github.com/Codegulasch/printdock-screen"><img src="docs/bilder/b1-start-druck.png" alt="" width="100%"></a><br><b><a href="https://github.com/Codegulasch/printdock-screen">PrintDock Screen</a></b> <sub>(you are here)</sub></td>
+<td width="33%" valign="top" align="center"><a href="https://github.com/Codegulasch/printdock-station"><img src="https://raw.githubusercontent.com/Codegulasch/printdock-station/main/docs/img/erkannt.png" alt="" width="100%"></a><br><b><a href="https://github.com/Codegulasch/printdock-station">PrintDock Station</a></b></td>
+</tr></table>
+
+- [PrintDock](https://github.com/Codegulasch/printdock) – **The hub.** All printers, orders, queue and spools.
+- [PrintDock Screen](https://github.com/Codegulasch/printdock-screen) – **At the printer.** Touch UI for the Snapmaker U1: jobs, spools and maintenance from PrintDock.
+- [PrintDock Station](https://github.com/Codegulasch/printdock-station) – **At the workbench.** Put a spool on it: identify, weigh, load.
+
+**How they connect:** the Station identifies and weighs the spool, PrintDock keeps the inventory and schedules the print, the Screen shows the job at the printer and starts it. The Station takes its accent colour from PrintDock; on the Screen you pick it on the display.
+
+## Screenshots
+
+| Printing | Ready |
+|---|---|
+| ![Printing](docs/bilder/b1-start-druck.png) | ![Ready](docs/bilder/b2-start-bereit.png) |
+| **Filament** | **PrintDock jobs** |
+| ![Filament](docs/bilder/12-filament.png) | ![PrintDock jobs](docs/bilder/53-printdock.png) |
+| **Prepare print** | **Change spool** |
+| ![Prepare print](docs/bilder/60-druck-vorbereiten.png) | ![Change spool](docs/bilder/89-spule-6-einstecken.png) |
+| **Bed levelling** | **Endless Print** |
+| ![Bed levelling](docs/bilder/99-laeuft-messen.png) | ![Endless Print](docs/bilder/f4-endless-abraeumen.png) |
+| **Calibrate everything** | **Accent colour** |
+| ![Calibrate everything](docs/bilder/m1-einmessen-start.png) | ![Accent colour](docs/bilder/a1-akzentfarbe.png) |
 
 ## Features
 
@@ -91,8 +119,8 @@ make shots    # simulator: screenshots of all pages in docs/bilder/
 
 The Makefile fetches LVGL and cJSON into `third_party/`. A `v*` tag makes GitHub Actions build the package and attach it to the release.
 
-C with [LVGL 9](https://lvgl.io), own DRM driver without libdrm, evdev touch, Moonraker over HTTP. Fonts and logo are embedded – see [THIRD_PARTY.md](THIRD_PARTY.md).
+C with [LVGL 9](https://lvgl.io), own DRM driver without libdrm, evdev touch, Moonraker over HTTP. Fonts are embedded – see [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## License
 
-MIT – see [LICENSE](LICENSE). Exception: `install/klipper-fix/exclude_object.py` comes from Klipper (GPL-3.0) with fixes from [U1 Fix Pack](https://github.com/DesignMaster-Solutions/u1-fixpack) by Alan de Bortolo. The Kunststoffzeugs logo and mark are excluded.
+MIT – see [LICENSE](LICENSE). Exception: `install/klipper-fix/exclude_object.py` comes from Klipper (GPL-3.0) with fixes from [U1 Fix Pack](https://github.com/DesignMaster-Solutions/u1-fixpack) by Alan de Bortolo.

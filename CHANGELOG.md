@@ -2,6 +2,7 @@
 
 ## 0.18.0
 
+- Start und Einstellungen ohne fremde Logos: beim Start steht nur noch der Name PrintDock Screen.
 - **Alles einmessen:** Ein Knopf unter Wartung geht Bettschrauben, Düsenversatz, Bettvermessung und Resonanz nacheinander durch. Schritte lassen sich abwählen, am Ende steht alles auf einer Seite.
 - **Düsenversatz mit Bild:** Man sieht, welcher Kopf gerade gereinigt oder vermessen wird. Danach zeigt eine Tabelle, wie viel sich seit der letzten Messung geändert hat (ab 0,10 mm gelb).
 - **Resonanz mit Bild:** Richtung und aktuelle Frequenz live, danach die Werte im Vergleich zum letzten Mal.
@@ -203,7 +204,7 @@
 - **Snapmaker-Oberfläche** startet den Drucker jetzt einmal mit der Original-Oberfläche neu, statt sie von Hand zu starten (dabei fehlten ihr Einstellungen wie das WLAN). Nicht während eines Drucks.
 - Absturz: PrintDock Screen startet sich mit wachsender Pause neu, statt die Oberfläche zu wechseln.
 - Protokoll mit Zeitstempeln und WLAN-Zeilen (alle 10 Minuten und bei jeder Änderung).
-- „EIN CODEGULASCH-PROJEKT“.
+- Fußzeile aufgeräumt.
 
 ## 0.1.0
 - Erste Version: Druck, Filament (Anzeige), Steuerung, Einstellungen, Installer.

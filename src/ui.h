@@ -1,4 +1,4 @@
-// PrintDock Screen – Oberfläche im Kunststoffzeugs-Design (hell)
+// PrintDock Screen – Oberfläche (hell, Design B)
 #pragma once
 #include "lvgl.h"
 

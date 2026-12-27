@@ -2,15 +2,43 @@
 
 *[English](README.md)*
 
-Eigene Bedienoberfläche für das Touch-Display des **Snapmaker U1** – ein **Codegulasch**-Projekt im Design von **Kunststoffzeugs**. Sie ersetzt die Snapmaker-Oberfläche (oder HelixScreen) auf dem Drucker und bekommt später ihre Aufträge, Spulen und Wartungen aus [PrintDock](https://github.com/Codegulasch/printdock).
+**Eine eigene Oberfläche für das Touch-Display des Snapmaker U1.** Groß, ruhig und mit Bildern: Das Teil wächst räumlich mit, alle vier Köpfe zeigen ihre Spule, Assistenten führen Schritt für Schritt. Sie ersetzt die Snapmaker-Oberfläche (oder HelixScreen), ohne die Firmware zu verändern, und holt Aufträge, Spulen und Wartung aus [PrintDock](https://github.com/Codegulasch/printdock).
 
-> **Version 0.18.0** – alles Wichtige der Snapmaker-Oberfläche läuft direkt über den Drucker (Moonraker), auch ohne PrintDock. Mit PrintDock gekoppelt kommen Aufträge, Spulen und Wartung dazu.
+![PrintDock Screen in Bewegung](docs/live.gif)
 
-| Druck | Dateien | PrintDock-Aufträge |
-|---|---|---|
-| ![Druck](docs/bilder/b1-start-druck.png) | ![Dateien](docs/bilder/51-dateien.png) | ![PrintDock](docs/bilder/53-printdock.png) |
-| **Druck vorbereiten** | **Filament** | **Druck anpassen** |
-| ![Druck vorbereiten](docs/bilder/60-druck-vorbereiten.png) | ![Filament](docs/bilder/55-filament-pd.png) | ![Anpassen](docs/bilder/57-druck-anpassen.png) |
+<sub>Alle Bilder stammen aus dem Simulator, also aus demselben Programm, das auf dem Drucker läuft.</sub>
+
+> **Stand 0.18.0.** Das Wichtigste läuft direkt über den Drucker (Moonraker), auch ohne PrintDock. „Alles einmessen“ aus 0.18.0 ist am Gerät noch nicht erprobt. Endless Print bewegt den Kopf gegen Teile auf dem Bett: die ersten Läufe nicht unbeaufsichtigt lassen. Die Oberfläche ist auf Deutsch.
+
+## Zusammen am besten
+
+PrintDock, PrintDock Screen und PrintDock Station sind **aufeinander abgestimmt**: gleiche Oberfläche, gleiche Farben, ein gemeinsamer Spulenbestand. Jedes läuft für sich (Screen und Station in Teilen), am besten arbeiten alle drei zusammen.
+
+<table><tr>
+<td width="33%" valign="top" align="center"><a href="https://github.com/Codegulasch/printdock"><img src="https://raw.githubusercontent.com/Codegulasch/printdock/main/docs/screenshots/board.png" alt="" width="100%"></a><br><b><a href="https://github.com/Codegulasch/printdock">PrintDock</a></b></td>
+<td width="33%" valign="top" align="center"><a href="https://github.com/Codegulasch/printdock-screen"><img src="docs/bilder/b1-start-druck.png" alt="" width="100%"></a><br><b><a href="https://github.com/Codegulasch/printdock-screen">PrintDock Screen</a></b> <sub>(du bist hier)</sub></td>
+<td width="33%" valign="top" align="center"><a href="https://github.com/Codegulasch/printdock-station"><img src="https://raw.githubusercontent.com/Codegulasch/printdock-station/main/docs/img/erkannt.png" alt="" width="100%"></a><br><b><a href="https://github.com/Codegulasch/printdock-station">PrintDock Station</a></b></td>
+</tr></table>
+
+- [PrintDock](https://github.com/Codegulasch/printdock) – **Die Zentrale.** Alle Drucker, Aufträge, Warteschlange und Spulen.
+- [PrintDock Screen](https://github.com/Codegulasch/printdock-screen) – **Am Drucker.** Touch-Oberfläche für den Snapmaker U1: Aufträge, Spulen und Wartung aus PrintDock.
+- [PrintDock Station](https://github.com/Codegulasch/printdock-station) – **An der Werkbank.** Spule auflegen: erkennen, wiegen, einlegen.
+
+**So greifen sie ineinander:** Die Station erkennt und wiegt die Spule, PrintDock führt den Bestand und plant den Druck, der Screen zeigt den Auftrag am Drucker und startet ihn. Die Akzentfarbe aus PrintDock übernimmt die Station; am Screen wählst du sie direkt am Display.
+
+## Bilder
+
+| Druck | Bereit |
+|---|---|
+| ![Druck](docs/bilder/b1-start-druck.png) | ![Bereit](docs/bilder/b2-start-bereit.png) |
+| **Filament** | **Aufträge aus PrintDock** |
+| ![Filament](docs/bilder/12-filament.png) | ![Aufträge aus PrintDock](docs/bilder/53-printdock.png) |
+| **Druck vorbereiten** | **Spule wechseln** |
+| ![Druck vorbereiten](docs/bilder/60-druck-vorbereiten.png) | ![Spule wechseln](docs/bilder/89-spule-6-einstecken.png) |
+| **Bett vermessen** | **Endless Print** |
+| ![Bett vermessen](docs/bilder/99-laeuft-messen.png) | ![Endless Print](docs/bilder/f4-endless-abraeumen.png) |
+| **Alles einmessen** | **Akzentfarbe** |
+| ![Alles einmessen](docs/bilder/m1-einmessen-start.png) | ![Akzentfarbe](docs/bilder/a1-akzentfarbe.png) |
 
 ## Was drin ist
 
@@ -113,10 +141,8 @@ make shots    # Simulator: Bildschirmfotos aller Seiten nach docs/bilder/
 
 LVGL und cJSON holt das Makefile beim ersten Aufruf nach `third_party/`. Bei einem Tag `v*` baut GitHub Actions das Paket und hängt es an das Release.
 
-Aufbau: C mit [LVGL 9](https://lvgl.io), eigener DRM-Treiber ohne libdrm (`src/display.c`), Touch über evdev, Moonraker per HTTP (`src/moonraker.c`). Schrift (Archivo) und Logo sind fest eingebaut – siehe [THIRD_PARTY.md](THIRD_PARTY.md).
+Aufbau: C mit [LVGL 9](https://lvgl.io), eigener DRM-Treiber ohne libdrm (`src/display.c`), Touch über evdev, Moonraker per HTTP (`src/moonraker.c`). Die Schrift (Archivo) ist fest eingebaut – siehe [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## Lizenz
 
-MIT – siehe [LICENSE](LICENSE). Ausnahme: `install/klipper-fix/exclude_object.py` stammt aus Klipper (GPL-3.0) mit Korrekturen aus [U1 Fix Pack](https://github.com/DesignMaster-Solutions/u1-fixpack) von Alan de Bortolo. Logo und Zeichen von Kunststoffzeugs sind davon ausgenommen.
-
-EIN CODEGULASCH-PROJEKT
+MIT – siehe [LICENSE](LICENSE). Ausnahme: `install/klipper-fix/exclude_object.py` stammt aus Klipper (GPL-3.0) mit Korrekturen aus [U1 Fix Pack](https://github.com/DesignMaster-Solutions/u1-fixpack) von Alan de Bortolo.
